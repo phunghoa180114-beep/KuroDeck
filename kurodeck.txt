@@ -5,7 +5,7 @@ local RunService = game:GetService("RunService")
 local player = Players.LocalPlayer or Players.PlayerAdded:Wait()
 local playerGui = player:WaitForChild("PlayerGui")
 
-local oldGui = playerGui:FindFirstChild("CustomColorHub")
+local oldGui = playerGui:FindFirstChild("kurodeck/phungminhhoa")
 if oldGui then oldGui:Destroy() end
 
 -- Hai màu mặc định bất khả xâm phạm (không thể xóa)
@@ -14,7 +14,7 @@ local lockedColors: { Color3 } = {
 	Color3.fromRGB(16, 16, 20)     -- Đen (B)
 }
 
-local addedColors: { Color3 } = {}     -- Không giới hạn số lượng màu thêm
+local addedColors: { Color3 } = {}     -- Không giới hạn số lượng màu tự thêm
 local confirmedColors: { Color3 } = {} -- Danh sách màu đã xác nhận (bấm để gỡ)
 
 local groupAssignments: { [string]: Color3? } = {
@@ -52,15 +52,16 @@ local function getColorForObject(obj: Instance): Color3?
 	return groupAssignments[groupKey] or selectedColor
 end
 
--- ==================== TẠO SCREENGUI & MENU ĐẸP HƠN ====================
+-- ==================== KHỞI TẠO GIAO DIỆN KURODECK/PHUNGMINHHOA ====================
 local screenGui = Instance.new("ScreenGui")
-screenGui.Name = "CustomColorHub"
+screenGui.Name = "kurodeck/phungminhhoa"
 screenGui.ResetOnSpawn = false
 screenGui.IgnoreGuiInset = true
 screenGui.DisplayOrder = 999
 screenGui.Parent = playerGui
 
 local mainFrame = Instance.new("Frame")
+mainFrame.Name = "MainFrame"
 mainFrame.Size = UDim2.new(0, 700, 0, 320)
 mainFrame.Position = UDim2.new(0.5, -350, 0.5, -160)
 mainFrame.BackgroundColor3 = Color3.fromRGB(14, 16, 23)
@@ -90,7 +91,6 @@ RunService.RenderStepped:Connect(function(dt)
 	rgbGradient.Rotation = (rgbGradient.Rotation + dt * 80) % 360
 end)
 
--- Thanh tiêu đề có dải phân cách tinh tế
 local headerBg = Instance.new("Frame")
 headerBg.Size = UDim2.new(1, -24, 0, 38)
 headerBg.Position = UDim2.new(0, 12, 0, 10)
@@ -106,11 +106,11 @@ local titleLabel = Instance.new("TextLabel")
 titleLabel.Size = UDim2.new(1, -104, 1, 0)
 titleLabel.Position = UDim2.new(0, 14, 0, 0)
 titleLabel.BackgroundTransparency = 1
-titleLabel.Text = "STUDIO COLOR HUB • TỌA ĐỘ • KHÔNG GIỚI HẠN MÀU"
+titleLabel.Text = "kurodeck/phungminhhoa"
 titleLabel.TextXAlignment = Enum.TextXAlignment.Left
 titleLabel.TextColor3 = Color3.fromRGB(242, 246, 255)
 titleLabel.Font = Enum.Font.GothamBold
-titleLabel.TextSize = 13
+titleLabel.TextSize = 14
 titleLabel.Parent = headerBg
 
 -- ==================== KÉO THẢ MENU CHÍNH ====================
@@ -149,15 +149,16 @@ do
 	end)
 end
 
--- ==================== NÚT THU NHỎ HÌNH TRÒN KÉO THẢ ====================
+-- ==================== NÚT THU NHỎ HÌNH TRÒN CHỮ "H" KÉO THẢ ====================
 local miniCircle = Instance.new("TextButton")
+miniCircle.Name = "MiniCircleH"
 miniCircle.Size = UDim2.new(0, 54, 0, 54)
 miniCircle.Position = UDim2.new(0.5, -27, 0.75, -27)
 miniCircle.BackgroundColor3 = Color3.fromRGB(20, 23, 32)
-miniCircle.Text = "M"
+miniCircle.Text = "H"
 miniCircle.TextColor3 = Color3.fromRGB(255, 255, 255)
 miniCircle.Font = Enum.Font.GothamBold
-miniCircle.TextSize = 20
+miniCircle.TextSize = 22
 miniCircle.Visible = false
 miniCircle.ZIndex = 20
 miniCircle.Parent = screenGui
@@ -472,7 +473,6 @@ local valKnobCorner = Instance.new("UICorner")
 valKnobCorner.CornerRadius = UDim.new(1, 0)
 valKnobCorner.Parent = valKnob
 
--- Ô xem màu đang chọn + tọa độ X, Y
 local currentColorSwatch = Instance.new("Frame")
 currentColorSwatch.Size = UDim2.new(0, 34, 0, 34)
 currentColorSwatch.Position = UDim2.new(0, 204, 0, 58)
@@ -604,7 +604,7 @@ local pickBtnCorner = Instance.new("UICorner")
 pickBtnCorner.CornerRadius = UDim.new(0, 8)
 pickBtnCorner.Parent = pickCoordBtn
 
--- ==================== BẢNG MÀU KHÔNG GIỚI HẠN (W/B + VÔ HẠN) ====================
+-- ==================== BẢNG MÀU KHÔNG GIỚI HẠN ====================
 local paletteLabel = Instance.new("TextLabel")
 paletteLabel.Size = UDim2.new(0, 230, 0, 18)
 paletteLabel.Position = UDim2.new(0, 204, 0, 98)
@@ -664,14 +664,12 @@ local function syncPickerFromColor(col: Color3)
 	valKnob.Position = UDim2.new(0.5, -11, ratio, -6)
 end
 
--- Lấy màu theo tọa độ màn hình (X, Y)
 pickCoordBtn.MouseButton1Click:Connect(function()
 	local xVal = tonumber(coordXBox.Text)
 	local yVal = tonumber(coordYBox.Text)
 	if not xVal or not yVal then return end
 
 	local pt = Vector2.new(xVal, yVal)
-	-- Nếu tọa độ rơi vào vòng tròn màu thì lấy trực tiếp theo vị trí trên vòng tròn
 	local radius = colorWheel.AbsoluteSize.X / 2
 	local center = colorWheel.AbsolutePosition + Vector2.new(radius, radius)
 	if radius > 0 and (pt - center).Magnitude <= radius then
@@ -679,21 +677,17 @@ pickCoordBtn.MouseButton1Click:Connect(function()
 		return
 	end
 
-	-- Nếu rơi vào ô màu nào trong menu thì lấy màu của ô đó
 	for _, guiObj in ipairs(screenGui:GetDescendants()) do
-		if guiObj:IsA("GuiObject") and guiObj.Visible and guiObj ~= mainFrame and guiObj ~= screenGui then
+		if guiObj:IsA("TextButton") and guiObj.Visible and guiObj ~= mainFrame then
 			local p = guiObj.AbsolutePosition
 			local s = guiObj.AbsoluteSize
 			if pt.X >= p.X and pt.X <= p.X + s.X and pt.Y >= p.Y and pt.Y <= p.Y + s.Y then
-				if guiObj:IsA("TextButton") and guiObj.BackgroundColor3 then
-					syncPickerFromColor(guiObj.BackgroundColor3)
-					return
-				end
+				syncPickerFromColor(guiObj.BackgroundColor3)
+				return
 			end
 		end
 	end
 
-	-- Ngoài vùng ô màu: ánh xạ tọa độ X, Y ra không gian màu (Hue, Value) để luôn có màu hợp lệ
 	local vp = workspace.CurrentCamera and workspace.CurrentCamera.ViewportSize or Vector2.new(1920, 1080)
 	local nx = math.clamp(xVal / math.max(vp.X, 1), 0, 1)
 	local ny = math.clamp(yVal / math.max(vp.Y, 1), 0, 1)
