@@ -8,7 +8,9 @@ local playerGui = player:WaitForChild("PlayerGui")
 local oldGui = playerGui:FindFirstChild("kurodeck/phungminhhoa")
 if oldGui then oldGui:Destroy() end
 
--- Bộ màu cơ bản cố định (không thể xóa, tương tự Trắng & Đen)
+local MENU_BG_IMAGE_ID = "rbxassetid://95162088913233"
+
+-- Bộ màu cơ bản cố định (không thể xóa)
 local lockedColors: { { Color: Color3, Label: string?, DarkText: boolean? } } = {
 	{ Color = Color3.fromRGB(255, 255, 255), Label = "W", DarkText = true },
 	{ Color = Color3.fromRGB(16, 16, 20),     Label = "B", DarkText = false },
@@ -32,22 +34,211 @@ local groupAssignments: { [string]: Color3? } = {
 }
 
 local activeGroupKey: string = "ParticleTrail"
+local activePresetName: string? = nil
 local isApplied: boolean = false
 
-local currentHue: number = 0.75
-local currentSat: number = 0.85
+local currentHue: number = 0.15
+local currentSat: number = 0.70
 local currentVal: number = 1.0
-local selectedColor: Color3 = Color3.fromHSV(currentHue, currentSat, currentVal)
+local selectedColor: Color3 = Color3.fromRGB(255, 250, 75)
 
 local originalData = {}
 local watchedRoots: { [Instance]: boolean } = {}
 
+-- ==================== DANH SÁCH MẪU MÀU GỢI Ý ====================
+local colorPresets = {
+	{
+		Name = "Dive Portal (BLF)",
+		Desc = "Vàng sáng chói - vàng ánh kim rực sáng Dive Portal",
+		ParticleTrail = Color3.fromRGB(255, 250, 75),
+		BeamLight = Color3.fromRGB(255, 225, 20),
+		PartMesh = Color3.fromRGB(255, 255, 145),
+		Accent = Color3.fromRGB(255, 235, 30)
+	},
+	{
+		Name = "Lôi Tím",
+		Desc = "Tím điện - tím hồng neon sấm sét",
+		ParticleTrail = Color3.fromRGB(200, 75, 255),
+		BeamLight = Color3.fromRGB(142, 36, 255),
+		PartMesh = Color3.fromRGB(224, 102, 255),
+		Accent = Color3.fromRGB(178, 70, 255)
+	},
+	{
+		Name = "Lôi Đỏ",
+		Desc = "Đỏ rực - đỏ cam tia sét hủy diệt",
+		ParticleTrail = Color3.fromRGB(255, 40, 60),
+		BeamLight = Color3.fromRGB(255, 75, 43),
+		PartMesh = Color3.fromRGB(217, 20, 42),
+		Accent = Color3.fromRGB(255, 50, 65)
+	},
+	{
+		Name = "Lôi Xanh Lá",
+		Desc = "Xanh lá neon - xanh ngọc năng lượng",
+		ParticleTrail = Color3.fromRGB(43, 255, 120),
+		BeamLight = Color3.fromRGB(0, 214, 92),
+		PartMesh = Color3.fromRGB(105, 255, 158),
+		Accent = Color3.fromRGB(35, 225, 110)
+	}
+}
+
+local function styleReadableText(lbl: TextLabel | TextButton, strokeTrans: number?)
+	lbl.TextStrokeColor3 = Color3.fromRGB(10, 8, 20)
+	lbl.TextStrokeTransparency = strokeTrans or 0.3
+end
+
+-- ==================== KIỂM TRA AN TOÀN (KHÔNG ĐỔI NHÂN VẬT & MAP) ====================
+local function isAnyCharacterOrNpc(obj: Instance): boolean
+	for _, plr in ipairs(Players:GetPlayers()) do
+		if plr.Character and (obj == plr.Character or obj:IsDescendantOf(plr.Character)) then
+			return true
+		end
+	end
+	local cur: Instance? = obj
+	while cur and cur ~= workspace and cur ~= workspace.CurrentCamera do
+		if cur:IsA("Model") and cur:FindFirstChildOfClass("Humanoid") then
+			return true
+		end
+		cur = cur.Parent
+	end
+	return false
+end
+
+local function isMapOrEnvironmentPart(obj: Instance): boolean
+	if obj:IsA("Terrain") then
+		return true
+	end
+	local lowerName = obj.Name:lower()
+	local mapKeywords = {
+		"baseplate", "spawn", "road", "street", "building", "house", "wall",
+		"floor", "ground", "terrain", "tree", "leaf", "leaves", "grass",
+		"bush", "rock", "mountain", "cliff", "island", "water", "ocean",
+		"bridge", "lamp", "lightpost", "bench", "fence", "map", "lobby", "zone"
+	}
+	for _, kw in ipairs(mapKeywords) do
+		if lowerName:find(kw, 1, true) then
+			return true
+		end
+	end
+	if obj:IsA("BasePart") and obj.Anchored and obj.Size.Magnitude > 45 then
+		return true
+	end
+	return false
+end
+
+local function hasVfxOrWeaponHint(obj: Instance): boolean
+	if obj:IsA("ParticleEmitter") or obj:IsA("Trail") or obj:IsA("Beam")
+		or obj:IsA("Light") or obj:IsA("Highlight") or obj:IsA("SelectionBox") then
+		return true
+	end
+
+	local vfxKeywords = {
+		"vfx", "effect", "eff", "fx", "slash", "swing", "hit", "impact", "skill",
+		"ability", "aura", "glow", "trail", "beam", "spark", "flame", "fire",
+		"ice", "frost", "lightning", "thunder", "wave", "ring", "circle",
+		"projectile", "bullet", "orb", "blast", "explosion", "explode", "sword",
+		"blade", "weapon", "gun", "tool", "portal", "dive", "warp", "rift",
+		"pulse", "arc", "line", "streak", "nova", "attack", "proj", "debris",
+		"smoke", "wind", "storm", "bolt", "ray", "laser", "energy", "shock",
+		"crater", "mesh", "shard", "spikes", "tornado", "meteor", "sphere"
+	}
+	local cur: Instance? = obj
+	while cur and cur ~= workspace and cur ~= workspace.CurrentCamera do
+		local n = cur.Name:lower()
+		for _, kw in ipairs(vfxKeywords) do
+			if n:find(kw, 1, true) then
+				return true
+			end
+		end
+		if cur:IsA("Tool") then
+			return true
+		end
+		cur = cur.Parent
+	end
+	return false
+end
+
+local function getObjectWorldPosition(obj: Instance): Vector3?
+	if obj:IsA("BasePart") then
+		return obj.Position
+	elseif obj:IsA("SpecialMesh") and obj.Parent and obj.Parent:IsA("BasePart") then
+		return obj.Parent.Position
+	elseif obj:IsA("Attachment") then
+		return obj.WorldPosition
+	elseif obj:IsA("ParticleEmitter") or obj:IsA("Trail") or obj:IsA("Beam") or obj:IsA("Light") then
+		local parent = obj.Parent
+		if parent and parent:IsA("BasePart") then
+			return parent.Position
+		elseif parent and parent:IsA("Attachment") then
+			return parent.WorldPosition
+		end
+	elseif obj:IsA("Highlight") then
+		local adornee = obj.Adornee or obj.Parent
+		if adornee and adornee:IsA("Model") and adornee.PrimaryPart then
+			return adornee.PrimaryPart.Position
+		elseif adornee and adornee:IsA("BasePart") then
+			return adornee.Position
+		end
+	end
+	return nil
+end
+
+local function isOwnedOrNearLocalPlayer(obj: Instance): boolean
+	local char = player.Character
+	local backpack = player:FindFirstChild("Backpack")
+
+	if backpack and (obj == backpack or obj:IsDescendantOf(backpack)) then
+		return true
+	end
+	if char and obj:IsDescendantOf(char) then
+		if obj:FindFirstAncestorOfClass("Tool") then
+			return true
+		end
+		if obj:IsA("ParticleEmitter") or obj:IsA("Trail") or obj:IsA("Beam")
+			or obj:IsA("Light") or obj:IsA("Highlight") or obj:IsA("Decal") or obj:IsA("Texture") then
+			return true
+		end
+		return false
+	end
+
+	if isAnyCharacterOrNpc(obj) or isMapOrEnvironmentPart(obj) then
+		return false
+	end
+
+	if char then
+		local root = char:FindFirstChild("HumanoidRootPart") or char:FindFirstChildWhichIsA("BasePart")
+		local pos = getObjectWorldPosition(obj)
+		if root and pos then
+			local dist = (pos - root.Position).Magnitude
+			if dist <= 160 then
+				if obj:IsA("ParticleEmitter") or obj:IsA("Trail") or obj:IsA("Beam")
+					or obj:IsA("Light") or obj:IsA("Highlight") or hasVfxOrWeaponHint(obj) then
+					return true
+				end
+				if (obj:IsA("BasePart") or obj:IsA("Decal") or obj:IsA("Texture"))
+					and (not obj:IsA("BasePart") or not obj.Anchored or obj.Size.Magnitude < 35) then
+					return true
+				end
+			end
+		end
+	end
+
+	return false
+end
+
 local function getGroupKeyForObject(obj: Instance): string?
+	if not isOwnedOrNearLocalPlayer(obj) then
+		return nil
+	end
+
 	if obj:IsA("ParticleEmitter") or obj:IsA("Trail") then
 		return "ParticleTrail"
 	elseif obj:IsA("Beam") or obj:IsA("Light") then
 		return "BeamLight"
-	elseif obj:IsA("BasePart") or obj:IsA("Highlight") or obj:IsA("Decal") or obj:IsA("Texture") then
+	elseif obj:IsA("BasePart") or obj:IsA("SpecialMesh") or obj:IsA("Highlight")
+		or obj:IsA("Decal") or obj:IsA("Texture") then
+		if isAnyCharacterOrNpc(obj) or isMapOrEnvironmentPart(obj) then
+			return nil
+		end
 		return "PartMesh"
 	end
 	return nil
@@ -70,56 +261,207 @@ screenGui.Parent = playerGui
 
 local mainFrame = Instance.new("Frame")
 mainFrame.Name = "MainFrame"
-mainFrame.Size = UDim2.new(0, 700, 0, 336)
-mainFrame.Position = UDim2.new(0.5, -350, 0.5, -168)
-mainFrame.BackgroundColor3 = Color3.fromRGB(14, 16, 23)
+mainFrame.Size = UDim2.new(0, 720, 0, 356)
+mainFrame.Position = UDim2.new(0.5, -360, 0.5, -178)
+mainFrame.BackgroundColor3 = Color3.fromRGB(16, 12, 30)
+mainFrame.BackgroundTransparency = 1
 mainFrame.BorderSizePixel = 0
+mainFrame.ClipsDescendants = true
 mainFrame.Active = true
 mainFrame.Parent = screenGui
 
 local mainCorner = Instance.new("UICorner")
-mainCorner.CornerRadius = UDim.new(0, 16)
+mainCorner.CornerRadius = UDim.new(0, 18)
 mainCorner.Parent = mainFrame
 
+-- Ảnh nền menu (ID: 95162088913233)
+local menuBgImage = Instance.new("ImageLabel")
+menuBgImage.Name = "MenuBackgroundImage"
+menuBgImage.Size = UDim2.new(1, 0, 1, 0)
+menuBgImage.Position = UDim2.new(0, 0, 0, 0)
+menuBgImage.BackgroundColor3 = Color3.fromRGB(255, 255, 255)
+menuBgImage.BackgroundTransparency = 1
+menuBgImage.Image = MENU_BG_IMAGE_ID
+menuBgImage.ImageColor3 = Color3.fromRGB(255, 255, 255)
+menuBgImage.ImageTransparency = 0
+menuBgImage.ScaleType = Enum.ScaleType.Crop
+menuBgImage.BorderSizePixel = 0
+menuBgImage.ZIndex = 1
+menuBgImage.Parent = mainFrame
+
+local menuBgCorner = Instance.new("UICorner")
+menuBgCorner.CornerRadius = UDim.new(0, 18)
+menuBgCorner.Parent = menuBgImage
+
+local bgOverlay = Instance.new("Frame")
+bgOverlay.Name = "BackgroundOverlay"
+bgOverlay.Size = UDim2.new(1, 0, 1, 0)
+bgOverlay.Position = UDim2.new(0, 0, 0, 0)
+bgOverlay.BackgroundColor3 = Color3.fromRGB(14, 12, 26)
+bgOverlay.BackgroundTransparency = 0.85
+bgOverlay.BorderSizePixel = 0
+bgOverlay.ZIndex = 2
+bgOverlay.Parent = mainFrame
+
+local bgOverlayCorner = Instance.new("UICorner")
+bgOverlayCorner.CornerRadius = UDim.new(0, 18)
+bgOverlayCorner.Parent = bgOverlay
+
 local mainStroke = Instance.new("UIStroke")
-mainStroke.Thickness = 2.4
+mainStroke.Thickness = 2.8
 mainStroke.Parent = mainFrame
 
 local rgbGradient = Instance.new("UIGradient")
 rgbGradient.Color = ColorSequence.new({
-	ColorSequenceKeypoint.new(0.00, Color3.fromRGB(255, 65, 108)),
-	ColorSequenceKeypoint.new(0.25, Color3.fromRGB(255, 190, 50)),
-	ColorSequenceKeypoint.new(0.50, Color3.fromRGB(45, 230, 170)),
-	ColorSequenceKeypoint.new(0.75, Color3.fromRGB(72, 185, 255)),
-	ColorSequenceKeypoint.new(1.00, Color3.fromRGB(180, 85, 255))
+	ColorSequenceKeypoint.new(0.00, Color3.fromRGB(255, 65, 155)),
+	ColorSequenceKeypoint.new(0.25, Color3.fromRGB(165, 80, 255)),
+	ColorSequenceKeypoint.new(0.50, Color3.fromRGB(65, 195, 255)),
+	ColorSequenceKeypoint.new(0.75, Color3.fromRGB(85, 235, 180)),
+	ColorSequenceKeypoint.new(1.00, Color3.fromRGB(255, 130, 210))
 })
 rgbGradient.Parent = mainStroke
 
 RunService.RenderStepped:Connect(function(dt)
-	rgbGradient.Rotation = (rgbGradient.Rotation + dt * 80) % 360
+	rgbGradient.Rotation = (rgbGradient.Rotation + dt * 75) % 360
 end)
 
+-- Header + Logo "K" + Nút chuyển Tab
 local headerBg = Instance.new("Frame")
-headerBg.Size = UDim2.new(1, -24, 0, 38)
+headerBg.Size = UDim2.new(1, -24, 0, 42)
 headerBg.Position = UDim2.new(0, 12, 0, 10)
-headerBg.BackgroundColor3 = Color3.fromRGB(22, 25, 36)
+headerBg.BackgroundColor3 = Color3.fromRGB(26, 20, 46)
+headerBg.BackgroundTransparency = 0.65
 headerBg.BorderSizePixel = 0
+headerBg.ZIndex = 4
 headerBg.Parent = mainFrame
 
 local headerCorner = Instance.new("UICorner")
-headerCorner.CornerRadius = UDim.new(0, 10)
+headerCorner.CornerRadius = UDim.new(0, 12)
 headerCorner.Parent = headerBg
 
+local headerStroke = Instance.new("UIStroke")
+headerStroke.Thickness = 1.3
+headerStroke.Color = Color3.fromRGB(175, 145, 255)
+headerStroke.Transparency = 0.25
+headerStroke.Parent = headerBg
+
+local logoBadge = Instance.new("Frame")
+logoBadge.Name = "KuroDeckLogo"
+logoBadge.Size = UDim2.new(0, 28, 0, 28)
+logoBadge.Position = UDim2.new(0, 8, 0.5, -14)
+logoBadge.BackgroundColor3 = Color3.fromRGB(22, 16, 40)
+logoBadge.BackgroundTransparency = 0.2
+logoBadge.BorderSizePixel = 0
+logoBadge.ZIndex = 5
+logoBadge.Parent = headerBg
+
+local logoCorner = Instance.new("UICorner")
+logoCorner.CornerRadius = UDim.new(1, 0)
+logoCorner.Parent = logoBadge
+
+local logoStroke = Instance.new("UIStroke")
+logoStroke.Thickness = 2.2
+logoStroke.Parent = logoBadge
+
+local logoGradient = Instance.new("UIGradient")
+logoGradient.Color = rgbGradient.Color
+logoGradient.Parent = logoStroke
+
+local logoText = Instance.new("TextLabel")
+logoText.Size = UDim2.new(1, 0, 1, 0)
+logoText.BackgroundTransparency = 1
+logoText.Text = "K"
+logoText.TextColor3 = Color3.fromRGB(255, 255, 255)
+logoText.Font = Enum.Font.GothamBlack
+logoText.TextSize = 14
+logoText.ZIndex = 6
+logoText.Parent = logoBadge
+styleReadableText(logoText, 0.2)
+
 local titleLabel = Instance.new("TextLabel")
-titleLabel.Size = UDim2.new(1, -100, 1, 0)
-titleLabel.Position = UDim2.new(0, 14, 0, 0)
+titleLabel.Size = UDim2.new(0, 220, 1, 0)
+titleLabel.Position = UDim2.new(0, 44, 0, 0)
 titleLabel.BackgroundTransparency = 1
-titleLabel.Text = "kurodeck/phungminhhoa • MÀU CƠ BẢN • TỌA ĐỘ"
+titleLabel.Text = "kurodeck/phungminhhoa"
 titleLabel.TextXAlignment = Enum.TextXAlignment.Left
-titleLabel.TextColor3 = Color3.fromRGB(242, 246, 255)
+titleLabel.TextColor3 = Color3.fromRGB(255, 255, 255)
 titleLabel.Font = Enum.Font.GothamBold
-titleLabel.TextSize = 13
+titleLabel.TextSize = 12.5
+titleLabel.ZIndex = 5
 titleLabel.Parent = headerBg
+styleReadableText(titleLabel, 0.2)
+
+local tabColorBtn = Instance.new("TextButton")
+tabColorBtn.Size = UDim2.new(0, 92, 0, 26)
+tabColorBtn.Position = UDim2.new(0, 275, 0.5, -13)
+tabColorBtn.BackgroundColor3 = Color3.fromRGB(122, 74, 245)
+tabColorBtn.BackgroundTransparency = 0.12
+tabColorBtn.Text = "Chọn màu"
+tabColorBtn.TextColor3 = Color3.fromRGB(255, 255, 255)
+tabColorBtn.Font = Enum.Font.GothamBold
+tabColorBtn.TextSize = 11
+tabColorBtn.BorderSizePixel = 0
+tabColorBtn.ZIndex = 5
+tabColorBtn.Parent = headerBg
+styleReadableText(tabColorBtn, 0.25)
+
+local tcCorner = Instance.new("UICorner")
+tcCorner.CornerRadius = UDim.new(0, 8)
+tcCorner.Parent = tabColorBtn
+
+local tabTemplateBtn = Instance.new("TextButton")
+tabTemplateBtn.Size = UDim2.new(0, 74, 0, 26)
+tabTemplateBtn.Position = UDim2.new(0, 375, 0.5, -13)
+tabTemplateBtn.BackgroundColor3 = Color3.fromRGB(28, 22, 48)
+tabTemplateBtn.BackgroundTransparency = 0.52
+tabTemplateBtn.Text = "Mẫu"
+tabTemplateBtn.TextColor3 = Color3.fromRGB(235, 228, 255)
+tabTemplateBtn.Font = Enum.Font.GothamBold
+tabTemplateBtn.TextSize = 11
+tabTemplateBtn.BorderSizePixel = 0
+tabTemplateBtn.ZIndex = 5
+tabTemplateBtn.Parent = headerBg
+styleReadableText(tabTemplateBtn, 0.25)
+
+local ttCorner = Instance.new("UICorner")
+ttCorner.CornerRadius = UDim.new(0, 8)
+ttCorner.Parent = tabTemplateBtn
+
+local colorTabPage = Instance.new("Frame")
+colorTabPage.Name = "ColorTabPage"
+colorTabPage.Size = UDim2.new(1, 0, 1, -56)
+colorTabPage.Position = UDim2.new(0, 0, 0, 56)
+colorTabPage.BackgroundTransparency = 1
+colorTabPage.BorderSizePixel = 0
+colorTabPage.ZIndex = 3
+colorTabPage.Parent = mainFrame
+
+local templateTabPage = Instance.new("Frame")
+templateTabPage.Name = "TemplateTabPage"
+templateTabPage.Size = UDim2.new(1, 0, 1, -56)
+templateTabPage.Position = UDim2.new(0, 0, 0, 56)
+templateTabPage.BackgroundTransparency = 1
+templateTabPage.BorderSizePixel = 0
+templateTabPage.Visible = false
+templateTabPage.ZIndex = 3
+templateTabPage.Parent = mainFrame
+
+local function switchTab(tabName: string)
+	local isColor = (tabName == "Color")
+	colorTabPage.Visible = isColor
+	templateTabPage.Visible = not isColor
+
+	tabColorBtn.BackgroundColor3 = isColor and Color3.fromRGB(122, 74, 245) or Color3.fromRGB(28, 22, 48)
+	tabColorBtn.BackgroundTransparency = isColor and 0.12 or 0.52
+	tabColorBtn.TextColor3 = isColor and Color3.fromRGB(255, 255, 255) or Color3.fromRGB(235, 228, 255)
+
+	tabTemplateBtn.BackgroundColor3 = (not isColor) and Color3.fromRGB(122, 74, 245) or Color3.fromRGB(28, 22, 48)
+	tabTemplateBtn.BackgroundTransparency = (not isColor) and 0.12 or 0.52
+	tabTemplateBtn.TextColor3 = (not isColor) and Color3.fromRGB(255, 255, 255) or Color3.fromRGB(235, 228, 255)
+end
+
+tabColorBtn.MouseButton1Click:Connect(function() switchTab("Color") end)
+tabTemplateBtn.MouseButton1Click:Connect(function() switchTab("Template") end)
 
 -- ==================== KÉO THẢ MENU CHÍNH ====================
 local pickingWheel = false
@@ -171,7 +513,8 @@ local miniCircle = Instance.new("TextButton")
 miniCircle.Name = "MiniCircleH"
 miniCircle.Size = UDim2.new(0, 54, 0, 54)
 miniCircle.Position = UDim2.new(0.5, -27, 0.75, -27)
-miniCircle.BackgroundColor3 = Color3.fromRGB(14, 16, 23)
+miniCircle.BackgroundColor3 = Color3.fromRGB(22, 16, 40)
+miniCircle.BackgroundTransparency = 0.15
 miniCircle.Text = "H"
 miniCircle.TextColor3 = Color3.fromRGB(255, 255, 255)
 miniCircle.Font = Enum.Font.GothamBold
@@ -179,13 +522,14 @@ miniCircle.TextSize = 22
 miniCircle.Visible = false
 miniCircle.ZIndex = 20
 miniCircle.Parent = screenGui
+styleReadableText(miniCircle, 0.2)
 
 local miniCorner = Instance.new("UICorner")
 miniCorner.CornerRadius = UDim.new(1, 0)
 miniCorner.Parent = miniCircle
 
 local miniStroke = Instance.new("UIStroke")
-miniStroke.Thickness = 2.4
+miniStroke.Thickness = 2.6
 miniStroke.Parent = miniCircle
 
 local miniGradient = Instance.new("UIGradient")
@@ -195,6 +539,28 @@ miniGradient.Parent = miniStroke
 RunService.RenderStepped:Connect(function(dt)
 	if miniCircle.Visible then
 		miniGradient.Rotation = (miniGradient.Rotation + dt * 110) % 360
+	end
+end)
+
+local function toggleMenuVisibility()
+	if mainFrame.Visible then
+		mainFrame.Visible = false
+		miniCircle.Position = UDim2.new(
+			mainFrame.Position.X.Scale,
+			mainFrame.Position.X.Offset + mainFrame.Size.X.Offset + 12,
+			mainFrame.Position.Y.Scale,
+			mainFrame.Position.Y.Offset + 110
+		)
+		miniCircle.Visible = true
+	else
+		miniCircle.Visible = false
+		mainFrame.Visible = true
+	end
+end
+
+UserInputService.InputBegan:Connect(function(input, gameProcessed)
+	if not gameProcessed and input.KeyCode == Enum.KeyCode.RightShift then
+		toggleMenuVisibility()
 	end
 end)
 
@@ -244,20 +610,17 @@ minBtn.Size = UDim2.new(0, 30, 0, 24)
 minBtn.Position = UDim2.new(1, -74, 0.5, -12)
 minBtn.BackgroundTransparency = 1
 minBtn.Text = "—"
-minBtn.TextColor3 = Color3.fromRGB(150, 160, 185)
+minBtn.TextColor3 = Color3.fromRGB(235, 228, 255)
 minBtn.Font = Enum.Font.GothamBold
 minBtn.TextSize = 14
+minBtn.ZIndex = 5
 minBtn.Parent = headerBg
+styleReadableText(minBtn, 0.2)
 
 minBtn.MouseButton1Click:Connect(function()
-	mainFrame.Visible = false
-	miniCircle.Position = UDim2.new(
-		mainFrame.Position.X.Scale,
-		mainFrame.Position.X.Offset + mainFrame.Size.X.Offset + 12,
-		mainFrame.Position.Y.Scale,
-		mainFrame.Position.Y.Offset + 110
-	)
-	miniCircle.Visible = true
+	if mainFrame.Visible then
+		toggleMenuVisibility()
+	end
 end)
 
 local closeBtn = Instance.new("TextButton")
@@ -265,24 +628,28 @@ closeBtn.Size = UDim2.new(0, 30, 0, 24)
 closeBtn.Position = UDim2.new(1, -38, 0.5, -12)
 closeBtn.BackgroundTransparency = 1
 closeBtn.Text = "✕"
-closeBtn.TextColor3 = Color3.fromRGB(150, 160, 185)
+closeBtn.TextColor3 = Color3.fromRGB(235, 228, 255)
 closeBtn.Font = Enum.Font.GothamBold
 closeBtn.TextSize = 14
+closeBtn.ZIndex = 5
 closeBtn.Parent = headerBg
+styleReadableText(closeBtn, 0.2)
 
 closeBtn.MouseButton1Click:Connect(function()
 	screenGui:Destroy()
 end)
 
--- ==================== LƯU GỐC & ĐỔI MÀU ====================
+-- ==================== LƯU GỐC & ĐỔI MÀU TRIỆT ĐỂ ====================
 local function backupInstance(obj: Instance)
 	if originalData[obj] then return end
 	if obj:IsA("MeshPart") then
 		originalData[obj] = { Kind = "MeshPart", Color = obj.Color, TextureID = obj.TextureID }
+	elseif obj:IsA("SpecialMesh") then
+		originalData[obj] = { Kind = "SpecialMesh", VertexColor = obj.VertexColor, TextureId = obj.TextureId }
 	elseif obj:IsA("BasePart") or obj:IsA("Decal") or obj:IsA("Texture") or obj:IsA("Light") then
 		originalData[obj] = { Kind = "ColorProp", Color = obj.Color }
 	elseif obj:IsA("ParticleEmitter") or obj:IsA("Trail") or obj:IsA("Beam") then
-		originalData[obj] = { Kind = "ColorSeq", Color = obj.Color }
+		originalData[obj] = { Kind = "ColorSeq", Color = obj.Color, LightEmission = obj.LightEmission }
 	elseif obj:IsA("Highlight") then
 		originalData[obj] = { Kind = "Highlight", FillColor = obj.FillColor, OutlineColor = obj.OutlineColor }
 	end
@@ -296,10 +663,14 @@ local function colorizeObjectWithAssignedColor(obj: Instance)
 	if obj:IsA("MeshPart") then
 		obj.TextureID = ""
 		obj.Color = targetColor
+	elseif obj:IsA("SpecialMesh") then
+		obj.TextureId = ""
+		obj.VertexColor = Vector3.new(targetColor.R, targetColor.G, targetColor.B)
 	elseif obj:IsA("BasePart") or obj:IsA("Decal") or obj:IsA("Texture") or obj:IsA("Light") then
 		obj.Color = targetColor
 	elseif obj:IsA("ParticleEmitter") or obj:IsA("Trail") or obj:IsA("Beam") then
 		obj.Color = ColorSequence.new(targetColor)
+		obj.LightEmission = 0.85
 	elseif obj:IsA("Highlight") then
 		obj.FillColor = targetColor
 		obj.OutlineColor = targetColor
@@ -315,18 +686,58 @@ end
 
 local function applyAssignedColorsEverywhere()
 	if not isApplied then return end
+
 	local character = player.Character
+	local rootPos: Vector3? = nil
 	if character then
+		local root = character:FindFirstChild("HumanoidRootPart") or character:FindFirstChildWhichIsA("BasePart")
+		if root then rootPos = root.Position end
+
 		for _, item in ipairs(character:GetChildren()) do
-			if item:IsA("Tool") then colorizeTree(item) end
+			if item:IsA("Tool") then
+				colorizeTree(item)
+			end
+		end
+		for _, desc in ipairs(character:GetDescendants()) do
+			if getGroupKeyForObject(desc) then
+				colorizeObjectWithAssignedColor(desc)
+			end
 		end
 	end
+
 	local backpack = player:FindFirstChild("Backpack")
 	if backpack then
 		for _, item in ipairs(backpack:GetChildren()) do
-			if item:IsA("Tool") then colorizeTree(item) end
+			if item:IsA("Tool") then
+				colorizeTree(item)
+			end
 		end
 	end
+
+	if rootPos then
+		for _, child in ipairs(workspace:GetChildren()) do
+			if child ~= character and not isAnyCharacterOrNpc(child) and not isMapOrEnvironmentPart(child) then
+				if child:IsA("Folder") or child:IsA("Model") then
+					for _, desc in ipairs(child:GetDescendants()) do
+						if getGroupKeyForObject(desc) then
+							colorizeObjectWithAssignedColor(desc)
+						end
+					end
+				elseif getGroupKeyForObject(child) then
+					colorizeObjectWithAssignedColor(child)
+				end
+			end
+		end
+	end
+
+	if workspace.CurrentCamera then
+		for _, desc in ipairs(workspace.CurrentCamera:GetDescendants()) do
+			if getGroupKeyForObject(desc) then
+				colorizeObjectWithAssignedColor(desc)
+			end
+		end
+	end
+
 	for rootObj in pairs(watchedRoots) do
 		if rootObj and rootObj.Parent then
 			colorizeTree(rootObj)
@@ -342,10 +753,16 @@ local function resetAllColors()
 			if data.Kind == "MeshPart" then
 				obj.TextureID = data.TextureID
 				obj.Color = data.Color
+			elseif data.Kind == "SpecialMesh" then
+				obj.VertexColor = data.VertexColor
+				obj.TextureId = data.TextureId
 			elseif data.Kind == "ColorProp" then
 				obj.Color = data.Color
 			elseif data.Kind == "ColorSeq" then
 				obj.Color = data.Color
+				if data.LightEmission ~= nil then
+					obj.LightEmission = data.LightEmission
+				end
 			elseif data.Kind == "Highlight" then
 				obj.FillColor = data.FillColor
 				obj.OutlineColor = data.OutlineColor
@@ -376,23 +793,24 @@ local function watchEffectRoot(rootObj: Instance)
 	end)
 end
 
--- ==================== VÒNG TRÒN MÀU + SLIDER DỌC + THANH KÉO MÀU DÀI ====================
-local wheelSize = 126
+-- ==================== TAB 1: CHỌN MÀU ====================
+local wheelSize = 132
 local colorWheel = Instance.new("Frame")
 colorWheel.Size = UDim2.new(0, wheelSize, 0, wheelSize)
-colorWheel.Position = UDim2.new(0, 16, 0, 58)
+colorWheel.Position = UDim2.new(0, 18, 0, 8)
 colorWheel.BackgroundColor3 = Color3.fromRGB(255, 255, 255)
 colorWheel.BorderSizePixel = 0
-colorWheel.Parent = mainFrame
+colorWheel.ZIndex = 4
+colorWheel.Parent = colorTabPage
 
 local wheelCorner = Instance.new("UICorner")
 wheelCorner.CornerRadius = UDim.new(1, 0)
 wheelCorner.Parent = colorWheel
 
 local wheelStroke = Instance.new("UIStroke")
-wheelStroke.Thickness = 2.2
-wheelStroke.Color = Color3.fromRGB(255, 255, 255)
-wheelStroke.Transparency = 0.5
+wheelStroke.Thickness = 2.4
+wheelStroke.Color = Color3.fromRGB(210, 145, 255)
+wheelStroke.Transparency = 0.2
 wheelStroke.Parent = colorWheel
 
 local wheelGradient = Instance.new("UIGradient")
@@ -408,11 +826,12 @@ wheelGradient.Color = ColorSequence.new({
 wheelGradient.Parent = colorWheel
 
 local centerTint = Instance.new("Frame")
-centerTint.Size = UDim2.new(0.48, 0, 0.48, 0)
-centerTint.Position = UDim2.new(0.26, 0, 0.26, 0)
-centerTint.BackgroundColor3 = Color3.fromRGB(255, 255, 255)
-centerTint.BackgroundTransparency = 0.72
+centerTint.Size = UDim2.new(0.52, 0, 0.52, 0)
+centerTint.Position = UDim2.new(0.24, 0, 0.24, 0)
+centerTint.BackgroundColor3 = Color3.fromRGB(16, 13, 30)
+centerTint.BackgroundTransparency = 0.45
 centerTint.BorderSizePixel = 0
+centerTint.ZIndex = 4
 centerTint.Parent = colorWheel
 
 local centerTintCorner = Instance.new("UICorner")
@@ -420,11 +839,11 @@ centerTintCorner.CornerRadius = UDim.new(1, 0)
 centerTintCorner.Parent = centerTint
 
 local wheelPicker = Instance.new("Frame")
-wheelPicker.Size = UDim2.new(0, 15, 0, 15)
-wheelPicker.Position = UDim2.new(0.5, -7.5, 0.5, -7.5)
+wheelPicker.Size = UDim2.new(0, 16, 0, 16)
+wheelPicker.Position = UDim2.new(0.5, -8, 0.5, -8)
 wheelPicker.BackgroundColor3 = selectedColor
 wheelPicker.BorderSizePixel = 0
-wheelPicker.ZIndex = 5
+wheelPicker.ZIndex = 6
 wheelPicker.Parent = colorWheel
 
 local pickerCorner = Instance.new("UICorner")
@@ -432,16 +851,17 @@ pickerCorner.CornerRadius = UDim.new(1, 0)
 pickerCorner.Parent = wheelPicker
 
 local pickerStroke = Instance.new("UIStroke")
-pickerStroke.Thickness = 2.2
+pickerStroke.Thickness = 2.4
 pickerStroke.Color = Color3.fromRGB(255, 255, 255)
 pickerStroke.Parent = wheelPicker
 
 local valBar = Instance.new("Frame")
 valBar.Size = UDim2.new(0, 12, 0, wheelSize)
-valBar.Position = UDim2.new(0, 154, 0, 58)
+valBar.Position = UDim2.new(0, 162, 0, 8)
 valBar.BackgroundColor3 = Color3.fromRGB(255, 255, 255)
 valBar.BorderSizePixel = 0
-valBar.Parent = mainFrame
+valBar.ZIndex = 4
+valBar.Parent = colorTabPage
 
 local valBarCorner = Instance.new("UICorner")
 valBarCorner.CornerRadius = UDim.new(1, 0)
@@ -451,8 +871,8 @@ local valGradient = Instance.new("UIGradient")
 valGradient.Rotation = 90
 valGradient.Color = ColorSequence.new({
 	ColorSequenceKeypoint.new(0.00, Color3.fromRGB(255, 255, 255)),
-	ColorSequenceKeypoint.new(0.50, Color3.fromRGB(120, 120, 135)),
-	ColorSequenceKeypoint.new(1.00, Color3.fromRGB(12, 12, 16))
+	ColorSequenceKeypoint.new(0.50, Color3.fromRGB(145, 95, 255)),
+	ColorSequenceKeypoint.new(1.00, Color3.fromRGB(18, 14, 34))
 })
 valGradient.Parent = valBar
 
@@ -462,22 +882,22 @@ valKnob.Position = UDim2.new(0.5, -9, 0, -5)
 valKnob.BackgroundColor3 = Color3.fromRGB(255, 255, 255)
 valKnob.Text = ""
 valKnob.BorderSizePixel = 0
-valKnob.ZIndex = 6
+valKnob.ZIndex = 7
 valKnob.Parent = valBar
 
 local valKnobCorner = Instance.new("UICorner")
 valKnobCorner.CornerRadius = UDim.new(1, 0)
 valKnobCorner.Parent = valKnob
 
--- Thanh kéo màu dài nằm ngay bên dưới bảng tròn (dùng mượt cả PC lẫn ĐT)
 local hueBar = Instance.new("Frame")
 hueBar.Name = "HueSliderBar"
-hueBar.Size = UDim2.new(0, 360, 0, 18)
-hueBar.Position = UDim2.new(0, 16, 0, 194)
+hueBar.Size = UDim2.new(0, 366, 0, 18)
+hueBar.Position = UDim2.new(0, 18, 0, 152)
 hueBar.BackgroundColor3 = Color3.fromRGB(255, 255, 255)
 hueBar.BorderSizePixel = 0
 hueBar.Active = true
-hueBar.Parent = mainFrame
+hueBar.ZIndex = 4
+hueBar.Parent = colorTabPage
 
 local hueBarCorner = Instance.new("UICorner")
 hueBarCorner.CornerRadius = UDim.new(1, 0)
@@ -485,19 +905,19 @@ hueBarCorner.Parent = hueBar
 
 local hueBarStroke = Instance.new("UIStroke")
 hueBarStroke.Thickness = 1.4
-hueBarStroke.Color = Color3.fromRGB(255, 255, 255)
-hueBarStroke.Transparency = 0.55
+hueBarStroke.Color = Color3.fromRGB(215, 165, 255)
+hueBarStroke.Transparency = 0.35
 hueBarStroke.Parent = hueBar
 
 local hueBarGradient = Instance.new("UIGradient")
 hueBarGradient.Color = ColorSequence.new({
-	ColorSequenceKeypoint.new(0.00, Color3.fromRGB(255, 55, 65)),
-	ColorSequenceKeypoint.new(0.17, Color3.fromRGB(255, 190, 45)),
-	ColorSequenceKeypoint.new(0.33, Color3.fromRGB(70, 235, 110)),
-	ColorSequenceKeypoint.new(0.50, Color3.fromRGB(45, 225, 245)),
-	ColorSequenceKeypoint.new(0.67, Color3.fromRGB(65, 125, 255)),
-	ColorSequenceKeypoint.new(0.83, Color3.fromRGB(185, 80, 255)),
-	ColorSequenceKeypoint.new(1.00, Color3.fromRGB(255, 65, 165))
+	ColorSequenceKeypoint.new(0.00, Color3.fromRGB(255, 55, 85)),
+	ColorSequenceKeypoint.new(0.17, Color3.fromRGB(255, 185, 45)),
+	ColorSequenceKeypoint.new(0.33, Color3.fromRGB(70, 235, 120)),
+	ColorSequenceKeypoint.new(0.50, Color3.fromRGB(45, 220, 255)),
+	ColorSequenceKeypoint.new(0.67, Color3.fromRGB(85, 115, 255)),
+	ColorSequenceKeypoint.new(0.83, Color3.fromRGB(190, 75, 255)),
+	ColorSequenceKeypoint.new(1.00, Color3.fromRGB(255, 65, 175))
 })
 hueBarGradient.Parent = hueBar
 
@@ -507,7 +927,7 @@ hueKnob.Position = UDim2.new(currentHue, -11, 0.5, -11)
 hueKnob.BackgroundColor3 = selectedColor
 hueKnob.Text = ""
 hueKnob.BorderSizePixel = 0
-hueKnob.ZIndex = 7
+hueKnob.ZIndex = 8
 hueKnob.Parent = hueBar
 
 local hueKnobCorner = Instance.new("UICorner")
@@ -520,15 +940,22 @@ hueKnobStroke.Color = Color3.fromRGB(255, 255, 255)
 hueKnobStroke.Parent = hueKnob
 
 local currentColorSwatch = Instance.new("Frame")
-currentColorSwatch.Size = UDim2.new(0, 32, 0, 32)
-currentColorSwatch.Position = UDim2.new(0, 180, 0, 58)
+currentColorSwatch.Size = UDim2.new(0, 34, 0, 34)
+currentColorSwatch.Position = UDim2.new(0, 188, 0, 8)
 currentColorSwatch.BackgroundColor3 = selectedColor
 currentColorSwatch.BorderSizePixel = 0
-currentColorSwatch.Parent = mainFrame
+currentColorSwatch.ZIndex = 4
+currentColorSwatch.Parent = colorTabPage
 
 local swatchCorner = Instance.new("UICorner")
-swatchCorner.CornerRadius = UDim.new(0, 8)
+swatchCorner.CornerRadius = UDim.new(0, 9)
 swatchCorner.Parent = currentColorSwatch
+
+local swatchStroke = Instance.new("UIStroke")
+swatchStroke.Thickness = 1.3
+swatchStroke.Color = Color3.fromRGB(220, 180, 255)
+swatchStroke.Transparency = 0.35
+swatchStroke.Parent = currentColorSwatch
 
 local function syncWheelAndKnobFromHSV()
 	selectedColor = Color3.fromHSV(currentHue, currentSat, currentVal)
@@ -544,7 +971,7 @@ local function syncWheelAndKnobFromHSV()
 		local dist = math.clamp(currentSat, 0.2, 1) * radius
 		local x = math.cos(angle) * dist
 		local y = math.sin(angle) * dist
-		wheelPicker.Position = UDim2.new(0, radius + x - 7.5, 0, radius + y - 7.5)
+		wheelPicker.Position = UDim2.new(0, radius + x - 8, 0, radius + y - 8)
 	end
 end
 
@@ -634,30 +1061,33 @@ UserInputService.InputEnded:Connect(function(input)
 	end
 end)
 
--- ==================== KHU VỰC TỌA ĐỘ (X, Y) ====================
 local coordTitle = Instance.new("TextLabel")
 coordTitle.Size = UDim2.new(0, 120, 0, 14)
-coordTitle.Position = UDim2.new(0, 220, 0, 56)
+coordTitle.Position = UDim2.new(0, 230, 0, 6)
 coordTitle.BackgroundTransparency = 1
-coordTitle.Text = "TỌA ĐỘ"
+coordTitle.Text = "TỌA ĐỘ MÀU"
 coordTitle.TextXAlignment = Enum.TextXAlignment.Left
-coordTitle.TextColor3 = Color3.fromRGB(160, 170, 190)
+coordTitle.TextColor3 = Color3.fromRGB(255, 255, 255)
 coordTitle.Font = Enum.Font.GothamBold
 coordTitle.TextSize = 10
-coordTitle.Parent = mainFrame
+coordTitle.ZIndex = 4
+coordTitle.Parent = colorTabPage
+styleReadableText(coordTitle, 0.25)
 
 local coordXBox = Instance.new("TextBox")
 coordXBox.Size = UDim2.new(0, 48, 0, 22)
-coordXBox.Position = UDim2.new(0, 220, 0, 72)
-coordXBox.BackgroundColor3 = Color3.fromRGB(24, 28, 38)
+coordXBox.Position = UDim2.new(0, 230, 0, 22)
+coordXBox.BackgroundColor3 = Color3.fromRGB(28, 22, 48)
+coordXBox.BackgroundTransparency = 0.55
 coordXBox.PlaceholderText = "X"
 coordXBox.Text = "702"
 coordXBox.TextColor3 = Color3.fromRGB(255, 255, 255)
-coordXBox.PlaceholderColor3 = Color3.fromRGB(110, 120, 140)
+coordXBox.PlaceholderColor3 = Color3.fromRGB(205, 195, 240)
 coordXBox.Font = Enum.Font.GothamBold
 coordXBox.TextSize = 11
 coordXBox.BorderSizePixel = 0
-coordXBox.Parent = mainFrame
+coordXBox.ZIndex = 4
+coordXBox.Parent = colorTabPage
 
 local cxCorner = Instance.new("UICorner")
 cxCorner.CornerRadius = UDim.new(0, 6)
@@ -665,31 +1095,36 @@ cxCorner.Parent = coordXBox
 
 local coordYBox = Instance.new("TextBox")
 coordYBox.Size = UDim2.new(0, 48, 0, 22)
-coordYBox.Position = UDim2.new(0, 274, 0, 72)
-coordYBox.BackgroundColor3 = Color3.fromRGB(24, 28, 38)
+coordYBox.Position = UDim2.new(0, 284, 0, 22)
+coordYBox.BackgroundColor3 = Color3.fromRGB(28, 22, 48)
+coordYBox.BackgroundTransparency = 0.55
 coordYBox.PlaceholderText = "Y"
 coordYBox.Text = "510"
 coordYBox.TextColor3 = Color3.fromRGB(255, 255, 255)
-coordYBox.PlaceholderColor3 = Color3.fromRGB(110, 120, 140)
+coordYBox.PlaceholderColor3 = Color3.fromRGB(205, 195, 240)
 coordYBox.Font = Enum.Font.GothamBold
 coordYBox.TextSize = 11
 coordYBox.BorderSizePixel = 0
-coordYBox.Parent = mainFrame
+coordYBox.ZIndex = 4
+coordYBox.Parent = colorTabPage
 
 local cyCorner = Instance.new("UICorner")
 cyCorner.CornerRadius = UDim.new(0, 6)
 cyCorner.Parent = coordYBox
 
 local pickCoordBtn = Instance.new("TextButton")
-pickCoordBtn.Size = UDim2.new(0, 42, 0, 22)
-pickCoordBtn.Position = UDim2.new(0, 328, 0, 72)
-pickCoordBtn.BackgroundColor3 = Color3.fromRGB(42, 115, 235)
+pickCoordBtn.Size = UDim2.new(0, 44, 0, 22)
+pickCoordBtn.Position = UDim2.new(0, 340, 0, 22)
+pickCoordBtn.BackgroundColor3 = Color3.fromRGB(92, 115, 255)
+pickCoordBtn.BackgroundTransparency = 0.16
 pickCoordBtn.Text = "Lấy"
 pickCoordBtn.TextColor3 = Color3.fromRGB(255, 255, 255)
 pickCoordBtn.Font = Enum.Font.GothamBold
 pickCoordBtn.TextSize = 11
 pickCoordBtn.BorderSizePixel = 0
-pickCoordBtn.Parent = mainFrame
+pickCoordBtn.ZIndex = 4
+pickCoordBtn.Parent = colorTabPage
+styleReadableText(pickCoordBtn, 0.25)
 
 local pickBtnCorner = Instance.new("UICorner")
 pickBtnCorner.CornerRadius = UDim.new(0, 6)
@@ -747,21 +1182,23 @@ pickCoordBtn.MouseButton1Click:Connect(function()
 	syncWheelAndKnobFromHSV()
 end)
 
--- ==================== BẢNG MÀU CƠ BẢN (KHÔNG XÓA) + MÀU TỰ THÊM ====================
 local paletteContainer = Instance.new("Frame")
-paletteContainer.Size = UDim2.new(0, 196, 0, 84)
-paletteContainer.Position = UDim2.new(0, 180, 0, 102)
-paletteContainer.BackgroundColor3 = Color3.fromRGB(20, 23, 32)
+paletteContainer.Size = UDim2.new(0, 196, 0, 88)
+paletteContainer.Position = UDim2.new(0, 188, 0, 54)
+paletteContainer.BackgroundColor3 = Color3.fromRGB(24, 19, 44)
+paletteContainer.BackgroundTransparency = 0.65
 paletteContainer.BorderSizePixel = 0
-paletteContainer.Parent = mainFrame
+paletteContainer.ZIndex = 4
+paletteContainer.Parent = colorTabPage
 
 local pcCorner = Instance.new("UICorner")
-pcCorner.CornerRadius = UDim.new(0, 10)
+pcCorner.CornerRadius = UDim.new(0, 11)
 pcCorner.Parent = paletteContainer
 
 local pcStroke = Instance.new("UIStroke")
-pcStroke.Thickness = 1
-pcStroke.Color = Color3.fromRGB(36, 42, 58)
+pcStroke.Thickness = 1.2
+pcStroke.Color = Color3.fromRGB(165, 135, 245)
+pcStroke.Transparency = 0.3
 pcStroke.Parent = paletteContainer
 
 local paletteLabel = Instance.new("TextLabel")
@@ -770,19 +1207,22 @@ paletteLabel.Position = UDim2.new(0, 10, 0, 5)
 paletteLabel.BackgroundTransparency = 1
 paletteLabel.Text = "MÀU CƠ BẢN (KHÔNG XÓA) + THÊM"
 paletteLabel.TextXAlignment = Enum.TextXAlignment.Left
-paletteLabel.TextColor3 = Color3.fromRGB(150, 160, 185)
+paletteLabel.TextColor3 = Color3.fromRGB(255, 255, 255)
 paletteLabel.Font = Enum.Font.GothamBold
 paletteLabel.TextSize = 9
+paletteLabel.ZIndex = 5
 paletteLabel.Parent = paletteContainer
+styleReadableText(paletteLabel, 0.25)
 
 local paletteBox = Instance.new("ScrollingFrame")
-paletteBox.Size = UDim2.new(1, -12, 0, 56)
+paletteBox.Size = UDim2.new(1, -12, 0, 60)
 paletteBox.Position = UDim2.new(0, 6, 0, 23)
 paletteBox.BackgroundTransparency = 1
 paletteBox.BorderSizePixel = 0
 paletteBox.ScrollBarThickness = 3
 paletteBox.CanvasSize = UDim2.new(0, 0, 0, 0)
 paletteBox.AutomaticCanvasSize = Enum.AutomaticSize.Y
+paletteBox.ZIndex = 5
 paletteBox.Parent = paletteContainer
 
 local gridLayout = Instance.new("UIGridLayout")
@@ -808,6 +1248,7 @@ local function renderSavedPalette()
 		btn.Font = Enum.Font.GothamBold
 		btn.TextSize = 10
 		btn.BorderSizePixel = 0
+		btn.ZIndex = 6
 		btn.Parent = paletteBox
 
 		local c = Instance.new("UICorner")
@@ -822,6 +1263,7 @@ local function renderSavedPalette()
 		btn.BackgroundColor3 = col
 		btn.Text = ""
 		btn.BorderSizePixel = 0
+		btn.ZIndex = 6
 		btn.Parent = paletteBox
 
 		local c = Instance.new("UICorner")
@@ -834,25 +1276,26 @@ end
 
 renderSavedPalette()
 
--- ==================== GÁN MÀU THEO NHÓM ====================
 local groupLabel = Instance.new("TextLabel")
-groupLabel.Size = UDim2.new(0, 280, 0, 16)
-groupLabel.Position = UDim2.new(0, 396, 0, 56)
+groupLabel.Size = UDim2.new(0, 290, 0, 16)
+groupLabel.Position = UDim2.new(0, 412, 0, 6)
 groupLabel.BackgroundTransparency = 1
 groupLabel.Text = "GÁN MÀU CHO NHÓM HIỆU ỨNG"
 groupLabel.TextXAlignment = Enum.TextXAlignment.Left
-groupLabel.TextColor3 = Color3.fromRGB(160, 170, 190)
+groupLabel.TextColor3 = Color3.fromRGB(255, 255, 255)
 groupLabel.Font = Enum.Font.GothamBold
 groupLabel.TextSize = 10
-groupLabel.Parent = mainFrame
+groupLabel.ZIndex = 4
+groupLabel.Parent = colorTabPage
+styleReadableText(groupLabel, 0.25)
 
 local groupButtons: { [string]: TextButton } = {}
 local groupSwatchDots: { [string]: Frame } = {}
 
 local groupConfigs = {
-	{ Key = "ParticleTrail", Short = "Particle / Trail", X = 396, Y = 74, W = 114 },
-	{ Key = "BeamLight",     Short = "Beam / Light",     X = 516, Y = 74, W = 114 },
-	{ Key = "PartMesh",      Short = "Part / Mesh",      X = 396, Y = 106, W = 114 }
+	{ Key = "ParticleTrail", Short = "Particle / Trail", X = 412, Y = 24,  W = 140 },
+	{ Key = "BeamLight",     Short = "Beam / Light",     X = 558, Y = 24,  W = 144 },
+	{ Key = "PartMesh",      Short = "Part / Mesh",      X = 412, Y = 56,  W = 140 }
 }
 
 local function refreshGroupButtonsUI()
@@ -860,8 +1303,9 @@ local function refreshGroupButtonsUI()
 		local btn = groupButtons[cfg.Key]
 		local dot = groupSwatchDots[cfg.Key]
 		if btn and dot then
-			dot.BackgroundColor3 = groupAssignments[cfg.Key] or Color3.fromRGB(48, 54, 72)
-			btn.BackgroundColor3 = (activeGroupKey == cfg.Key) and Color3.fromRGB(52, 92, 165) or Color3.fromRGB(24, 28, 38)
+			dot.BackgroundColor3 = groupAssignments[cfg.Key] or Color3.fromRGB(70, 62, 105)
+			btn.BackgroundColor3 = (activeGroupKey == cfg.Key) and Color3.fromRGB(122, 74, 245) or Color3.fromRGB(28, 22, 48)
+			btn.BackgroundTransparency = (activeGroupKey == cfg.Key) and 0.18 or 0.58
 		end
 	end
 end
@@ -870,25 +1314,28 @@ for _, cfg in ipairs(groupConfigs) do
 	local gBtn = Instance.new("TextButton")
 	gBtn.Size = UDim2.new(0, cfg.W, 0, 26)
 	gBtn.Position = UDim2.new(0, cfg.X, 0, cfg.Y)
-	gBtn.BackgroundColor3 = Color3.fromRGB(24, 28, 38)
+	gBtn.BackgroundColor3 = Color3.fromRGB(28, 22, 48)
+	gBtn.BackgroundTransparency = 0.58
 	gBtn.Text = "     " .. cfg.Short
-	gBtn.TextColor3 = Color3.fromRGB(242, 246, 255)
+	gBtn.TextColor3 = Color3.fromRGB(255, 255, 255)
 	gBtn.Font = Enum.Font.GothamBold
 	gBtn.TextSize = 10
 	gBtn.TextXAlignment = Enum.TextXAlignment.Left
 	gBtn.BorderSizePixel = 0
-	gBtn.Parent = mainFrame
+	gBtn.ZIndex = 4
+	gBtn.Parent = colorTabPage
+	styleReadableText(gBtn, 0.25)
 
 	local gc = Instance.new("UICorner")
-	gc.CornerRadius = UDim.new(0, 6)
+	gc.CornerRadius = UDim.new(0, 8)
 	gc.Parent = gBtn
 
 	local dot = Instance.new("Frame")
 	dot.Size = UDim2.new(0, 10, 0, 10)
 	dot.Position = UDim2.new(0, 8, 0.5, -5)
-	dot.BackgroundColor3 = Color3.fromRGB(48, 54, 72)
+	dot.BackgroundColor3 = Color3.fromRGB(70, 62, 105)
 	dot.BorderSizePixel = 0
-	dot.ZIndex = 4
+	dot.ZIndex = 5
 	dot.Parent = gBtn
 
 	local dc = Instance.new("UICorner")
@@ -910,35 +1357,40 @@ end
 refreshGroupButtonsUI()
 
 local assignGroupBtn = Instance.new("TextButton")
-assignGroupBtn.Size = UDim2.new(0, 234, 0, 28)
-assignGroupBtn.Position = UDim2.new(0, 396, 0, 140)
-assignGroupBtn.BackgroundColor3 = Color3.fromRGB(98, 72, 205)
+assignGroupBtn.Size = UDim2.new(0, 290, 0, 30)
+assignGroupBtn.Position = UDim2.new(0, 412, 0, 90)
+assignGroupBtn.BackgroundColor3 = Color3.fromRGB(132, 68, 255)
+assignGroupBtn.BackgroundTransparency = 0.16
 assignGroupBtn.Text = "Gán màu vào nhóm đang chọn"
 assignGroupBtn.TextColor3 = Color3.fromRGB(255, 255, 255)
 assignGroupBtn.Font = Enum.Font.GothamBold
-assignGroupBtn.TextSize = 10
+assignGroupBtn.TextSize = 11
 assignGroupBtn.BorderSizePixel = 0
-assignGroupBtn.Parent = mainFrame
+assignGroupBtn.ZIndex = 4
+assignGroupBtn.Parent = colorTabPage
+styleReadableText(assignGroupBtn, 0.25)
 
 local assignCorner = Instance.new("UICorner")
-assignCorner.CornerRadius = UDim.new(0, 8)
+assignCorner.CornerRadius = UDim.new(0, 9)
 assignCorner.Parent = assignGroupBtn
 
--- ==================== MÀU ĐÃ XÁC NHẬN ====================
 local verifiedContainer = Instance.new("Frame")
-verifiedContainer.Size = UDim2.new(0, 284, 0, 52)
-verifiedContainer.Position = UDim2.new(0, 396, 0, 174)
-verifiedContainer.BackgroundColor3 = Color3.fromRGB(20, 23, 32)
+verifiedContainer.Size = UDim2.new(0, 290, 0, 56)
+verifiedContainer.Position = UDim2.new(0, 412, 0, 128)
+verifiedContainer.BackgroundColor3 = Color3.fromRGB(24, 19, 44)
+verifiedContainer.BackgroundTransparency = 0.65
 verifiedContainer.BorderSizePixel = 0
-verifiedContainer.Parent = mainFrame
+verifiedContainer.ZIndex = 4
+verifiedContainer.Parent = colorTabPage
 
 local vcCorner = Instance.new("UICorner")
-vcCorner.CornerRadius = UDim.new(0, 10)
+vcCorner.CornerRadius = UDim.new(0, 11)
 vcCorner.Parent = verifiedContainer
 
 local vcStroke = Instance.new("UIStroke")
-vcStroke.Thickness = 1
-vcStroke.Color = Color3.fromRGB(36, 42, 58)
+vcStroke.Thickness = 1.2
+vcStroke.Color = Color3.fromRGB(165, 135, 245)
+vcStroke.Transparency = 0.3
 vcStroke.Parent = verifiedContainer
 
 local confirmedTitle = Instance.new("TextLabel")
@@ -947,20 +1399,23 @@ confirmedTitle.Position = UDim2.new(0, 10, 0, 4)
 confirmedTitle.BackgroundTransparency = 1
 confirmedTitle.Text = "MÀU ĐÃ XÁC NHẬN (BẤM ĐỂ GỠ)"
 confirmedTitle.TextXAlignment = Enum.TextXAlignment.Left
-confirmedTitle.TextColor3 = Color3.fromRGB(150, 160, 185)
+confirmedTitle.TextColor3 = Color3.fromRGB(255, 255, 255)
 confirmedTitle.Font = Enum.Font.GothamBold
 confirmedTitle.TextSize = 9
+confirmedTitle.ZIndex = 5
 confirmedTitle.Parent = verifiedContainer
+styleReadableText(confirmedTitle, 0.25)
 
 local confirmedList = Instance.new("ScrollingFrame")
-confirmedList.Size = UDim2.new(1, -16, 0, 26)
-confirmedList.Position = UDim2.new(0, 8, 0, 22)
+confirmedList.Size = UDim2.new(1, -16, 0, 28)
+confirmedList.Position = UDim2.new(0, 8, 0, 23)
 confirmedList.BackgroundTransparency = 1
 confirmedList.BorderSizePixel = 0
 confirmedList.ScrollBarThickness = 2
 confirmedList.CanvasSize = UDim2.new(0, 0, 0, 0)
 confirmedList.AutomaticCanvasSize = Enum.AutomaticSize.X
 confirmedList.ScrollingDirection = Enum.ScrollingDirection.X
+confirmedList.ZIndex = 5
 confirmedList.Parent = verifiedContainer
 
 local confLayout = Instance.new("UIListLayout")
@@ -983,16 +1438,18 @@ local function rebuildConfirmedListAndReapply()
 		chip.Font = Enum.Font.GothamBold
 		chip.TextSize = 11
 		chip.BorderSizePixel = 0
+		chip.ZIndex = 6
 		chip.Parent = confirmedList
+		styleReadableText(chip, 0.2)
 
 		local c = Instance.new("UICorner")
 		c.CornerRadius = UDim.new(1, 0)
 		c.Parent = chip
 
 		local chipStroke = Instance.new("UIStroke")
-		chipStroke.Thickness = 1.1
+		chipStroke.Thickness = 1.2
 		chipStroke.Color = Color3.fromRGB(255, 255, 255)
-		chipStroke.Transparency = 0.5
+		chipStroke.Transparency = 0.35
 		chipStroke.Parent = chip
 
 		chip.MouseButton1Click:Connect(function()
@@ -1003,7 +1460,10 @@ local function rebuildConfirmedListAndReapply()
 			end
 			refreshGroupButtonsUI()
 			resetAllColors()
-			if #confirmedColors == 0 then isApplied = false end
+			if #confirmedColors == 0 then
+				isApplied = false
+				activePresetName = nil
+			end
 			rebuildConfirmedListAndReapply()
 		end)
 	end
@@ -1011,29 +1471,31 @@ local function rebuildConfirmedListAndReapply()
 	if isApplied then applyAssignedColorsEverywhere() end
 end
 
--- ==================== CHÂN MENU ====================
-local function makeBtn(text: string, xPos: number, yPos: number, w: number, h: number, bg: Color3)
+local function makeBtn(text: string, xPos: number, yPos: number, w: number, h: number, bg: Color3, parentObj: Instance)
 	local b = Instance.new("TextButton")
 	b.Size = UDim2.new(0, w, 0, h)
 	b.Position = UDim2.new(0, xPos, 0, yPos)
 	b.BackgroundColor3 = bg
+	b.BackgroundTransparency = 0.16
 	b.Text = text
 	b.TextColor3 = Color3.fromRGB(255, 255, 255)
 	b.Font = Enum.Font.GothamBold
 	b.TextSize = 12
 	b.BorderSizePixel = 0
-	b.Parent = mainFrame
+	b.ZIndex = 4
+	b.Parent = parentObj
+	styleReadableText(b, 0.25)
 
 	local cr = Instance.new("UICorner")
-	cr.CornerRadius = UDim.new(0, 8)
+	cr.CornerRadius = UDim.new(0, 9)
 	cr.Parent = b
 	return b
 end
 
-local addBtn = makeBtn("+ Thêm màu (0)", 16, 276, 154, 44, Color3.fromRGB(42, 115, 235))
-local confirmBtn = makeBtn("Xác nhận đổi", 182, 276, 154, 44, Color3.fromRGB(38, 175, 98))
-local clearChangedBtn = makeBtn("Xóa màu đổi", 396, 276, 138, 44, Color3.fromRGB(215, 120, 32))
-local clearAllBtn = makeBtn("Xóa tất cả", 546, 276, 138, 44, Color3.fromRGB(195, 55, 65))
+local addBtn = makeBtn("+ Thêm màu (0)", 18, 240, 178, 44, Color3.fromRGB(78, 92, 245), colorTabPage)
+local confirmBtn = makeBtn("Xác nhận đổi", 206, 240, 178, 44, Color3.fromRGB(38, 175, 108), colorTabPage)
+local clearChangedBtn = makeBtn("Xóa màu đổi", 412, 240, 138, 44, Color3.fromRGB(224, 118, 34), colorTabPage)
+local clearAllBtn = makeBtn("Xóa tất cả", 564, 240, 138, 44, Color3.fromRGB(214, 58, 86), colorTabPage)
 
 assignGroupBtn.MouseButton1Click:Connect(function()
 	groupAssignments[activeGroupKey] = selectedColor
@@ -1053,8 +1515,9 @@ confirmBtn.MouseButton1Click:Connect(function()
 	rebuildConfirmedListAndReapply()
 end)
 
-clearChangedBtn.MouseButton1Click:Connect(function()
+local function clearAppliedState()
 	isApplied = false
+	activePresetName = nil
 	table.clear(confirmedColors)
 	groupAssignments.ParticleTrail = nil
 	groupAssignments.BeamLight = nil
@@ -1062,30 +1525,226 @@ clearChangedBtn.MouseButton1Click:Connect(function()
 	refreshGroupButtonsUI()
 	resetAllColors()
 	rebuildConfirmedListAndReapply()
-end)
+end
+
+clearChangedBtn.MouseButton1Click:Connect(clearAppliedState)
 
 clearAllBtn.MouseButton1Click:Connect(function()
 	table.clear(addedColors)
 	addBtn.Text = "+ Thêm màu (0)"
 	renderSavedPalette()
+	clearAppliedState()
+end)
 
-	isApplied = false
-	table.clear(confirmedColors)
-	groupAssignments.ParticleTrail = nil
-	groupAssignments.BeamLight = nil
-	groupAssignments.PartMesh = nil
+-- ==================== TAB 2: MẪU MÀU GỢI Ý ====================
+local tplTitle = Instance.new("TextLabel")
+tplTitle.Size = UDim2.new(1, -36, 0, 22)
+tplTitle.Position = UDim2.new(0, 18, 0, 6)
+tplTitle.BackgroundTransparency = 1
+tplTitle.Text = "MẪU MÀU GỢI Ý (BẤM ĐỂ ÁP DỤNG NGAY - PHÍM RIGHTSHIFT ẨN/HIỆN)"
+tplTitle.TextXAlignment = Enum.TextXAlignment.Left
+tplTitle.TextColor3 = Color3.fromRGB(255, 255, 255)
+tplTitle.Font = Enum.Font.GothamBold
+tplTitle.TextSize = 11
+tplTitle.ZIndex = 4
+tplTitle.Parent = templateTabPage
+styleReadableText(tplTitle, 0.25)
+
+local tplGridFrame = Instance.new("Frame")
+tplGridFrame.Size = UDim2.new(1, -36, 0, 212)
+tplGridFrame.Position = UDim2.new(0, 18, 0, 32)
+tplGridFrame.BackgroundTransparency = 1
+tplGridFrame.BorderSizePixel = 0
+tplGridFrame.ZIndex = 4
+tplGridFrame.Parent = templateTabPage
+
+local tplLayout = Instance.new("UIGridLayout")
+tplLayout.CellSize = UDim2.new(0.49, 0, 0, 96)
+tplLayout.CellPadding = UDim2.new(0.02, 0, 0, 12)
+tplLayout.Parent = tplGridFrame
+
+local presetCards: { { Name: string, Card: TextButton, Stroke: UIStroke, Tag: TextLabel, Accent: Color3 } } = {}
+
+local function refreshPresetCardsUI()
+	for _, item in ipairs(presetCards) do
+		local isSelected = (isApplied and activePresetName == item.Name)
+		item.Card.BackgroundTransparency = isSelected and 0.34 or 0.56
+		item.Stroke.Thickness = isSelected and 2.6 or 1.5
+		item.Tag.Text = isSelected and "Đang dùng" or "Áp dụng"
+	end
+end
+
+local function applyPreset(preset)
+	activePresetName = preset.Name
+	groupAssignments.ParticleTrail = preset.ParticleTrail
+	groupAssignments.BeamLight = preset.BeamLight
+	groupAssignments.PartMesh = preset.PartMesh
+	activeGroupKey = "ParticleTrail"
+	syncPickerFromColor(preset.ParticleTrail)
 	refreshGroupButtonsUI()
+
+	table.clear(confirmedColors)
+	table.insert(confirmedColors, preset.ParticleTrail)
+	table.insert(confirmedColors, preset.BeamLight)
+	table.insert(confirmedColors, preset.PartMesh)
+
+	isApplied = true
+	refreshPresetCardsUI()
 	resetAllColors()
 	rebuildConfirmedListAndReapply()
+end
+
+for _, preset in ipairs(colorPresets) do
+	local card = Instance.new("TextButton")
+	card.BackgroundColor3 = Color3.fromRGB(22, 18, 40)
+	card.BackgroundTransparency = 0.56
+	card.Text = ""
+	card.BorderSizePixel = 0
+	card.AutoButtonColor = true
+	card.ZIndex = 4
+	card.Parent = tplGridFrame
+
+	local cardCorner = Instance.new("UICorner")
+	cardCorner.CornerRadius = UDim.new(0, 12)
+	cardCorner.Parent = card
+
+	local cardStroke = Instance.new("UIStroke")
+	cardStroke.Thickness = 1.5
+	cardStroke.Color = preset.Accent
+	cardStroke.Transparency = 0.2
+	cardStroke.Parent = card
+
+	local nameLbl = Instance.new("TextLabel")
+	nameLbl.Size = UDim2.new(1, -24, 0, 20)
+	nameLbl.Position = UDim2.new(0, 12, 0, 8)
+	nameLbl.BackgroundTransparency = 1
+	nameLbl.Text = preset.Name
+	nameLbl.TextXAlignment = Enum.TextXAlignment.Left
+	nameLbl.TextColor3 = Color3.fromRGB(255, 255, 255)
+	nameLbl.Font = Enum.Font.GothamBold
+	nameLbl.TextSize = 12.5
+	nameLbl.ZIndex = 5
+	nameLbl.Parent = card
+	styleReadableText(nameLbl, 0.2)
+
+	local descLbl = Instance.new("TextLabel")
+	descLbl.Size = UDim2.new(1, -24, 0, 18)
+	descLbl.Position = UDim2.new(0, 12, 0, 28)
+	descLbl.BackgroundTransparency = 1
+	descLbl.Text = preset.Desc
+	descLbl.TextXAlignment = Enum.TextXAlignment.Left
+	descLbl.TextColor3 = Color3.fromRGB(235, 230, 255)
+	descLbl.Font = Enum.Font.Gotham
+	descLbl.TextSize = 10
+	descLbl.ZIndex = 5
+	descLbl.Parent = card
+	styleReadableText(descLbl, 0.3)
+
+	local dotSpecs = {
+		{ Col = preset.ParticleTrail, Hint = "VFX" },
+		{ Col = preset.BeamLight,     Hint = "Beam" },
+		{ Col = preset.PartMesh,      Hint = "Part" }
+	}
+	for i, spec in ipairs(dotSpecs) do
+		local xOff = 12 + (i - 1) * 62
+		local dot = Instance.new("Frame")
+		dot.Size = UDim2.new(0, 18, 0, 18)
+		dot.Position = UDim2.new(0, xOff, 0, 62)
+		dot.BackgroundColor3 = spec.Col
+		dot.BorderSizePixel = 0
+		dot.ZIndex = 5
+		dot.Parent = card
+
+		local dc = Instance.new("UICorner")
+		dc.CornerRadius = UDim.new(1, 0)
+		dc.Parent = dot
+
+		local ds = Instance.new("UIStroke")
+		ds.Thickness = 1.2
+		ds.Color = Color3.fromRGB(255, 255, 255)
+		ds.Transparency = 0.35
+		ds.Parent = dot
+
+		local hintLbl = Instance.new("TextLabel")
+		hintLbl.Size = UDim2.new(0, 42, 0, 18)
+		hintLbl.Position = UDim2.new(0, xOff + 21, 0, 62)
+		hintLbl.BackgroundTransparency = 1
+		hintLbl.Text = spec.Hint
+		hintLbl.TextXAlignment = Enum.TextXAlignment.Left
+		hintLbl.TextColor3 = Color3.fromRGB(240, 236, 255)
+		hintLbl.Font = Enum.Font.GothamBold
+		hintLbl.TextSize = 9.5
+		hintLbl.ZIndex = 5
+		hintLbl.Parent = card
+		styleReadableText(hintLbl, 0.3)
+	end
+
+	local applyTag = Instance.new("TextLabel")
+	applyTag.Size = UDim2.new(0, 88, 0, 24)
+	applyTag.Position = UDim2.new(1, -100, 1, -34)
+	applyTag.BackgroundColor3 = preset.Accent
+	applyTag.BackgroundTransparency = 0.16
+	applyTag.Text = "Áp dụng"
+	applyTag.TextColor3 = Color3.fromRGB(255, 255, 255)
+	applyTag.Font = Enum.Font.GothamBold
+	applyTag.TextSize = 10.5
+	applyTag.ZIndex = 5
+	applyTag.Parent = card
+	styleReadableText(applyTag, 0.25)
+
+	local atCorner = Instance.new("UICorner")
+	atCorner.CornerRadius = UDim.new(0, 7)
+	atCorner.Parent = applyTag
+
+	table.insert(presetCards, {
+		Name = preset.Name,
+		Card = card,
+		Stroke = cardStroke,
+		Tag = applyTag,
+		Accent = preset.Accent
+	})
+
+	card.MouseButton1Click:Connect(function()
+		applyPreset(preset)
+	end)
+end
+
+local resetTplBtn = makeBtn("Xóa màu đang áp dụng (về gốc)", 18, 252, 260, 34, Color3.fromRGB(214, 58, 86), templateTabPage)
+resetTplBtn.MouseButton1Click:Connect(function()
+	clearAppliedState()
+	refreshPresetCardsUI()
 end)
+
+-- ==================== TỰ ĐỘNG BẮT VFX MỚI (WORKSPACE + CAMERA) ====================
+local function colorizeWithRetry(obj: Instance)
+	if not isApplied then return end
+	colorizeTree(obj)
+	task.delay(0.08, function()
+		if isApplied and obj and obj.Parent then
+			colorizeTree(obj)
+		end
+	end)
+end
 
 workspace.DescendantAdded:Connect(function(desc)
 	if not isApplied then return end
 	if getGroupKeyForObject(desc) then
-		colorizeObjectWithAssignedColor(desc)
-		local root = desc:FindFirstAncestorOfClass("Model") or desc:FindFirstAncestorOfClass("Folder") or desc.Parent
-		if root and root ~= workspace then
+		colorizeWithRetry(desc)
+		local root = desc:FindFirstAncestorOfClass("Tool")
+			or desc:FindFirstAncestorOfClass("Model")
+			or desc:FindFirstAncestorOfClass("Folder")
+			or desc.Parent
+		if root and root ~= workspace and not isAnyCharacterOrNpc(root) and not isMapOrEnvironmentPart(root) then
 			watchEffectRoot(root)
 		end
 	end
 end)
+
+if workspace.CurrentCamera then
+	workspace.CurrentCamera.DescendantAdded:Connect(function(desc)
+		if not isApplied then return end
+		if getGroupKeyForObject(desc) then
+			colorizeWithRetry(desc)
+		end
+	end)
+end
