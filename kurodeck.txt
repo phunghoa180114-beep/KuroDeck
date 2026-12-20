@@ -1,17 +1,68 @@
 local Players = game:GetService("Players")
 local UserInputService = game:GetService("UserInputService")
 local RunService = game:GetService("RunService")
+local Lighting = game:GetService("Lighting")
+local ReplicatedStorage = game:GetService("ReplicatedStorage")
+local HttpService = game:GetService("HttpService")
 
 local player = Players.LocalPlayer or Players.PlayerAdded:Wait()
 local playerGui = player:WaitForChild("PlayerGui")
 
-local oldGui = playerGui:FindFirstChild("kurodeck/phungminhhoa")
-if oldGui then oldGui:Destroy() end
-
+local GUI_NAME = "kurodeck/phungminhhoa"
 local MENU_BG_IMAGE_ID = "rbxassetid://95162088913233"
 
--- Bộ màu cơ bản cố định (không thể xóa)
-local lockedColors: { { Color: Color3, Label: string?, DarkText: boolean? } } = {
+local oldGui = playerGui:FindFirstChild(GUI_NAME)
+if oldGui then oldGui:Destroy() end
+
+local DEFAULT_CONFIG_TEXT = [[{"GrassDetailStrands":0,"GrayCharactersOnFixLag":true,"KeepDivePortalOnFixLag":true,"VfxFolders":["PortalFX","DivePortal","Effects"]}]]
+
+local JSON_PROFILE = {
+	GrassDetailStrands = 0,
+	DebugSkyGray = true,
+	KeepDivePortalOnFixLag = true,
+	GrayCharactersOnFixLag = true,
+}
+
+local CONFIG = {
+	LockTtl = 12.0,
+	MaxLocks = 2048,
+	QueueBudget = 220,
+	RaceInterval = 1.5,
+	WaterOffsetY = -2.5,
+	MinSpeed = 16,
+	MaxSpeed = 120,
+	DefaultSpeed = 48,
+	MinJump = 50,
+	MaxJump = 180,
+	DefaultJump = 105,
+}
+
+local VFX_CONTAINER_HINTS = {
+	effect = true, effects = true, vfx = true, fx = true,
+	clienteffects = true, visuals = true, fxfolder = true,
+	debris = true, aura = true, skill = true, skills = true,
+	abilities = true, attacks = true, combat = true,
+	hitbox = true, projectile = true, projectiles = true,
+	beam = true, beams = true, rays = true, orbs = true,
+	chunks = true, shockwaves = true, portal = true, portals = true,
+	diveportal = true, portalfx = true,
+}
+
+local VFX_NAME_HINTS = {
+	"vfx", "fx", "effect", "aura", "slash", "wave", "ring", "orb",
+	"bolt", "lightning", "beam", "trail", "portal", "dome", "sphere",
+	"spike", "burst", "impact", "flare", "glow", "energy", "blast", "dive",
+}
+
+local MAP_NAME_HINTS = {
+	"wall", "floor", "ceiling", "roof", "door", "window", "pillar",
+	"column", "arch", "stair", "stairs", "terrain", "ground", "building",
+	"house", "castle", "tree", "leaf", "leaves", "crate", "barrel", "box",
+}
+
+local customVfxFolders: { [string]: boolean } = {}
+
+local lockedColors = {
 	{ Color = Color3.fromRGB(255, 255, 255), Label = "W", DarkText = true },
 	{ Color = Color3.fromRGB(16, 16, 20),     Label = "B", DarkText = false },
 	{ Color = Color3.fromRGB(255, 55, 65) },
@@ -21,1730 +72,896 @@ local lockedColors: { { Color: Color3, Label: string?, DarkText: boolean? } } = 
 	{ Color = Color3.fromRGB(45, 215, 235),  DarkText = true },
 	{ Color = Color3.fromRGB(55, 125, 255) },
 	{ Color = Color3.fromRGB(165, 80, 255) },
-	{ Color = Color3.fromRGB(255, 80, 185) }
+	{ Color = Color3.fromRGB(255, 80, 185) },
+}
+
+local colorPresets = {
+	{ Name = "Dive Portal (BLF)", Desc = "Vàng sáng chói", Accent = Color3.fromRGB(255,235,30),  Particle = Color3.fromRGB(255,250,75), Beam = Color3.fromRGB(255,225,20), Part = Color3.fromRGB(255,255,145) },
+	{ Name = "Lôi Tím",           Desc = "Tím điện neon",  Accent = Color3.fromRGB(178,70,255),  Particle = Color3.fromRGB(200,75,255), Beam = Color3.fromRGB(142,36,255), Part = Color3.fromRGB(224,102,255) },
+	{ Name = "Lôi Đỏ",            Desc = "Đỏ rực tia sét", Accent = Color3.fromRGB(255,50,65),   Particle = Color3.fromRGB(255,40,60),  Beam = Color3.fromRGB(255,75,43),  Part = Color3.fromRGB(217,20,42) },
+	{ Name = "Lôi Xanh Lá",       Desc = "Xanh lá neon",   Accent = Color3.fromRGB(35,225,110),  Particle = Color3.fromRGB(43,255,120), Beam = Color3.fromRGB(0,214,92),   Part = Color3.fromRGB(105,255,158) },
+	{ Name = "Cầu vồng",          Desc = "Phân chi tiết",  Accent = Color3.fromRGB(120,210,255), Particle = Color3.fromRGB(255,65,95),  Beam = Color3.fromRGB(45,235,255), Part = Color3.fromRGB(185,85,255) },
+}
+
+local state = {
+	applied = false,
+	fixLag = false,
+	walkOnWater = false,
+	speedBoost = false,
+	highJump = false,
+	speedValue = CONFIG.DefaultSpeed,
+	jumpValue = CONFIG.DefaultJump,
+	autoV3 = false,
+	autoV4 = false,
+	activeGroup = "ParticleTrail",
+	hue = 0.15,
+	sat = 0.75,
+	val = 1.0,
+	selected = colorPresets[1].Particle,
+	fixLagConfigRaw = DEFAULT_CONFIG_TEXT,
 }
 
 local addedColors: { Color3 } = {}
 local confirmedColors: { Color3 } = {}
-
-local groupAssignments: { [string]: Color3? } = {
-	ParticleTrail = nil,
-	BeamLight = nil,
-	PartMesh = nil
+local groupAssignments = {
+	ParticleTrail = colorPresets[1].Particle,
+	BeamLight = colorPresets[1].Beam,
+	PartMesh = colorPresets[1].Part,
 }
 
-local activeGroupKey: string = "ParticleTrail"
-local activePresetName: string? = nil
-local isApplied: boolean = false
+type LockEntry = { conn: RBXScriptConnection?, expiresAt: number }
+local originalProps: { [Instance]: any } = {}
+local activeLocks: { [Instance]: LockEntry } = {}
+local lockCount = 0
+local queue: { Instance } = {}
+local queuedSet: { [Instance]: boolean } = {}
+local lagBackup: { [Instance]: any } = {}
+local savedHumanoid: { WalkSpeed: number?, JumpPower: number?, JumpHeight: number?, UseJumpPower: boolean? } = {}
+local connections: { RBXScriptConnection } = {}
 
-local currentHue: number = 0.15
-local currentSat: number = 0.70
-local currentVal: number = 1.0
-local selectedColor: Color3 = Color3.fromRGB(255, 250, 75)
-
-local originalData = {}
-local watchedRoots: { [Instance]: boolean } = {}
-
--- ==================== DANH SÁCH MẪU MÀU GỢI Ý ====================
-local colorPresets = {
-	{
-		Name = "Dive Portal (BLF)",
-		Desc = "Vàng sáng chói - vàng ánh kim rực sáng Dive Portal",
-		ParticleTrail = Color3.fromRGB(255, 250, 75),
-		BeamLight = Color3.fromRGB(255, 225, 20),
-		PartMesh = Color3.fromRGB(255, 255, 145),
-		Accent = Color3.fromRGB(255, 235, 30)
-	},
-	{
-		Name = "Lôi Tím",
-		Desc = "Tím điện - tím hồng neon sấm sét",
-		ParticleTrail = Color3.fromRGB(200, 75, 255),
-		BeamLight = Color3.fromRGB(142, 36, 255),
-		PartMesh = Color3.fromRGB(224, 102, 255),
-		Accent = Color3.fromRGB(178, 70, 255)
-	},
-	{
-		Name = "Lôi Đỏ",
-		Desc = "Đỏ rực - đỏ cam tia sét hủy diệt",
-		ParticleTrail = Color3.fromRGB(255, 40, 60),
-		BeamLight = Color3.fromRGB(255, 75, 43),
-		PartMesh = Color3.fromRGB(217, 20, 42),
-		Accent = Color3.fromRGB(255, 50, 65)
-	},
-	{
-		Name = "Lôi Xanh Lá",
-		Desc = "Xanh lá neon - xanh ngọc năng lượng",
-		ParticleTrail = Color3.fromRGB(43, 255, 120),
-		BeamLight = Color3.fromRGB(0, 214, 92),
-		PartMesh = Color3.fromRGB(105, 255, 158),
-		Accent = Color3.fromRGB(35, 225, 110)
-	}
-}
-
-local function styleReadableText(lbl: TextLabel | TextButton, strokeTrans: number?)
-	lbl.TextStrokeColor3 = Color3.fromRGB(10, 8, 20)
-	lbl.TextStrokeTransparency = strokeTrans or 0.3
+local function trackConn(conn: RBXScriptConnection)
+	table.insert(connections, conn)
+	return conn
 end
 
--- ==================== KIỂM TRA AN TOÀN (KHÔNG ĐỔI NHÂN VẬT & MAP) ====================
-local function isAnyCharacterOrNpc(obj: Instance): boolean
-	for _, plr in ipairs(Players:GetPlayers()) do
-		if plr.Character and (obj == plr.Character or obj:IsDescendantOf(plr.Character)) then
-			return true
-		end
-	end
-	local cur: Instance? = obj
-	while cur and cur ~= workspace and cur ~= workspace.CurrentCamera do
-		if cur:IsA("Model") and cur:FindFirstChildOfClass("Humanoid") then
-			return true
-		end
-		cur = cur.Parent
-	end
-	return false
+-- ==================== MOVEMENT ====================
+local waterPart = Instance.new("Part")
+waterPart.Name = "KuroDeckWaterFloor"
+waterPart.Size = Vector3.new(28, 1, 28)
+waterPart.Anchored = true
+waterPart.CanCollide = false
+waterPart.Transparency = 1
+waterPart.Parent = workspace
+
+local function jumpPowerToHeight(jp: number): number
+	local g = workspace.Gravity > 0 and workspace.Gravity or 196.2
+	return (jp * jp) / (2 * g)
 end
 
-local function isMapOrEnvironmentPart(obj: Instance): boolean
-	if obj:IsA("Terrain") then
-		return true
-	end
-	local lowerName = obj.Name:lower()
-	local mapKeywords = {
-		"baseplate", "spawn", "road", "street", "building", "house", "wall",
-		"floor", "ground", "terrain", "tree", "leaf", "leaves", "grass",
-		"bush", "rock", "mountain", "cliff", "island", "water", "ocean",
-		"bridge", "lamp", "lightpost", "bench", "fence", "map", "lobby", "zone"
-	}
-	for _, kw in ipairs(mapKeywords) do
-		if lowerName:find(kw, 1, true) then
-			return true
-		end
-	end
-	if obj:IsA("BasePart") and obj.Anchored and obj.Size.Magnitude > 45 then
-		return true
-	end
-	return false
-end
+local function applyMovementStats(_dt: number?)
+	local char = player.Character
+	local hum = char and char:FindFirstChildOfClass("Humanoid")
+	if not hum then return end
 
-local function hasVfxOrWeaponHint(obj: Instance): boolean
-	if obj:IsA("ParticleEmitter") or obj:IsA("Trail") or obj:IsA("Beam")
-		or obj:IsA("Light") or obj:IsA("Highlight") or obj:IsA("SelectionBox") then
-		return true
+	if savedHumanoid.WalkSpeed == nil then
+		savedHumanoid.WalkSpeed = hum.WalkSpeed
+		savedHumanoid.UseJumpPower = hum.UseJumpPower
+		savedHumanoid.JumpPower = hum.JumpPower
+		savedHumanoid.JumpHeight = hum.JumpHeight
 	end
 
-	local vfxKeywords = {
-		"vfx", "effect", "eff", "fx", "slash", "swing", "hit", "impact", "skill",
-		"ability", "aura", "glow", "trail", "beam", "spark", "flame", "fire",
-		"ice", "frost", "lightning", "thunder", "wave", "ring", "circle",
-		"projectile", "bullet", "orb", "blast", "explosion", "explode", "sword",
-		"blade", "weapon", "gun", "tool", "portal", "dive", "warp", "rift",
-		"pulse", "arc", "line", "streak", "nova", "attack", "proj", "debris",
-		"smoke", "wind", "storm", "bolt", "ray", "laser", "energy", "shock",
-		"crater", "mesh", "shard", "spikes", "tornado", "meteor", "sphere"
-	}
-	local cur: Instance? = obj
-	while cur and cur ~= workspace and cur ~= workspace.CurrentCamera do
-		local n = cur.Name:lower()
-		for _, kw in ipairs(vfxKeywords) do
-			if n:find(kw, 1, true) then
-				return true
+	if state.speedBoost then
+		if hum.WalkSpeed ~= state.speedValue then hum.WalkSpeed = state.speedValue end
+		local root = char:FindFirstChild("HumanoidRootPart") :: BasePart?
+		if root and hum.MoveDirection.Magnitude > 0.05 then
+			local currentHoriz = Vector3.new(root.AssemblyLinearVelocity.X, 0, root.AssemblyLinearVelocity.Z).Magnitude
+			if currentHoriz < (state.speedValue * 0.72) then
+				local dir = hum.MoveDirection.Unit
+				local targetVel = dir * state.speedValue
+				root.AssemblyLinearVelocity = Vector3.new(targetVel.X, root.AssemblyLinearVelocity.Y, targetVel.Z)
 			end
 		end
-		if cur:IsA("Tool") then
-			return true
-		end
-		cur = cur.Parent
+	elseif savedHumanoid.WalkSpeed and hum.WalkSpeed ~= savedHumanoid.WalkSpeed then
+		hum.WalkSpeed = savedHumanoid.WalkSpeed
+	end
+
+	if state.highJump then
+		pcall(function() hum.UseJumpPower = true end)
+		if hum.JumpPower ~= state.jumpValue then hum.JumpPower = state.jumpValue end
+		pcall(function() hum.JumpHeight = jumpPowerToHeight(state.jumpValue) end)
+	else
+		if savedHumanoid.UseJumpPower ~= nil then pcall(function() hum.UseJumpPower = savedHumanoid.UseJumpPower end) end
+		if savedHumanoid.JumpPower and hum.JumpPower ~= savedHumanoid.JumpPower then hum.JumpPower = savedHumanoid.JumpPower end
+		if savedHumanoid.JumpHeight and hum.JumpHeight ~= savedHumanoid.JumpHeight then hum.JumpHeight = savedHumanoid.JumpHeight end
+	end
+end
+
+trackConn(player.CharacterAdded:Connect(function()
+	task.wait(0.35)
+	table.clear(savedHumanoid)
+	applyMovementStats()
+end))
+
+-- ==================== BỘ LỌC VFX CHIÊU (KHÔNG ĐỤNG TƯỜNG/ĐỒ VẬT) ====================
+local function isCharacterPart(obj: Instance): boolean
+	for _, plr in ipairs(Players:GetPlayers()) do
+		local c = plr.Character
+		if c and obj:IsDescendantOf(c) then return true end
 	end
 	return false
 end
 
-local function getObjectWorldPosition(obj: Instance): Vector3?
-	if obj:IsA("BasePart") then
-		return obj.Position
-	elseif obj:IsA("SpecialMesh") and obj.Parent and obj.Parent:IsA("BasePart") then
-		return obj.Parent.Position
-	elseif obj:IsA("Attachment") then
-		return obj.WorldPosition
-	elseif obj:IsA("ParticleEmitter") or obj:IsA("Trail") or obj:IsA("Beam") or obj:IsA("Light") then
-		local parent = obj.Parent
-		if parent and parent:IsA("BasePart") then
-			return parent.Position
-		elseif parent and parent:IsA("Attachment") then
-			return parent.WorldPosition
-		end
-	elseif obj:IsA("Highlight") then
-		local adornee = obj.Adornee or obj.Parent
-		if adornee and adornee:IsA("Model") and adornee.PrimaryPart then
-			return adornee.PrimaryPart.Position
-		elseif adornee and adornee:IsA("BasePart") then
-			return adornee.Position
-		end
-	end
-	return nil
+local function isVfxInstance(obj: Instance): boolean
+	return obj:IsA("ParticleEmitter")
+		or obj:IsA("Trail")
+		or obj:IsA("Beam")
+		or obj:IsA("Light")
+		or obj:IsA("Highlight")
 end
 
-local function isOwnedOrNearLocalPlayer(obj: Instance): boolean
+local function isToolVfx(obj: Instance): boolean
 	local char = player.Character
 	local backpack = player:FindFirstChild("Backpack")
-
-	if backpack and (obj == backpack or obj:IsDescendantOf(backpack)) then
-		return true
-	end
-	if char and obj:IsDescendantOf(char) then
-		if obj:FindFirstAncestorOfClass("Tool") then
-			return true
-		end
-		if obj:IsA("ParticleEmitter") or obj:IsA("Trail") or obj:IsA("Beam")
-			or obj:IsA("Light") or obj:IsA("Highlight") or obj:IsA("Decal") or obj:IsA("Texture") then
-			return true
-		end
-		return false
-	end
-
-	if isAnyCharacterOrNpc(obj) or isMapOrEnvironmentPart(obj) then
-		return false
-	end
-
-	if char then
-		local root = char:FindFirstChild("HumanoidRootPart") or char:FindFirstChildWhichIsA("BasePart")
-		local pos = getObjectWorldPosition(obj)
-		if root and pos then
-			local dist = (pos - root.Position).Magnitude
-			if dist <= 160 then
-				if obj:IsA("ParticleEmitter") or obj:IsA("Trail") or obj:IsA("Beam")
-					or obj:IsA("Light") or obj:IsA("Highlight") or hasVfxOrWeaponHint(obj) then
-					return true
-				end
-				if (obj:IsA("BasePart") or obj:IsA("Decal") or obj:IsA("Texture"))
-					and (not obj:IsA("BasePart") or not obj.Anchored or obj.Size.Magnitude < 35) then
-					return true
-				end
-			end
-		end
-	end
-
+	if char and obj:IsDescendantOf(char) and obj:FindFirstAncestorOfClass("Tool") then return true end
+	if backpack and obj:IsDescendantOf(backpack) and obj:FindFirstAncestorOfClass("Tool") then return true end
 	return false
 end
 
-local function getGroupKeyForObject(obj: Instance): string?
-	if not isOwnedOrNearLocalPlayer(obj) then
-		return nil
+local function hasVfxAncestor(obj: Instance): boolean
+	local cur = obj.Parent
+	for _ = 1, 8 do
+		if not cur or cur == workspace then break end
+		local n = string.lower(cur.Name)
+		if VFX_CONTAINER_HINTS[n] or customVfxFolders[n] then return true end
+		for _, hint in ipairs(VFX_NAME_HINTS) do
+			if string.find(n, hint, 1, true) then return true end
+		end
+		cur = cur.Parent
+	end
+	return false
+end
+
+local function looksLikeMapPropName(obj: Instance): boolean
+	local n = string.lower(obj.Name)
+	for _, hint in ipairs(MAP_NAME_HINTS) do
+		if string.find(n, hint, 1, true) then return true end
+	end
+	return false
+end
+
+local function hasVfxChildren(obj: Instance): boolean
+	for _, ch in ipairs(obj:GetChildren()) do
+		if isVfxInstance(ch) or ch:IsA("Attachment") then return true end
+	end
+	return false
+end
+
+local function isSkillMeshOrPart(obj: Instance): boolean
+	if not (obj:IsA("BasePart") or obj:IsA("MeshPart")) then return false end
+	if obj == waterPart or looksLikeMapPropName(obj) then return false end
+	if hasVfxAncestor(obj) or isToolVfx(obj) or hasVfxChildren(obj) then return true end
+
+	if obj.Material == Enum.Material.Neon or obj.Material == Enum.Material.ForceField then
+		if obj.Anchored and obj.Transparency == 0 and obj.Size.Magnitude > 140 then
+			return false
+		end
+		return true
 	end
 
-	if obj:IsA("ParticleEmitter") or obj:IsA("Trail") then
-		return "ParticleTrail"
-	elseif obj:IsA("Beam") or obj:IsA("Light") then
-		return "BeamLight"
-	elseif obj:IsA("BasePart") or obj:IsA("SpecialMesh") or obj:IsA("Highlight")
-		or obj:IsA("Decal") or obj:IsA("Texture") then
-		if isAnyCharacterOrNpc(obj) or isMapOrEnvironmentPart(obj) then
-			return nil
-		end
-		return "PartMesh"
+	if obj:IsA("MeshPart") and (not obj.Anchored or obj.Transparency >= 0.15) then
+		return true
 	end
+	if (not obj.Anchored) and obj.Transparency >= 0.1 then
+		return true
+	end
+	return false
+end
+
+local function remapSequence(seq: ColorSequence, target: Color3): ColorSequence
+	local kps = seq.Keypoints
+	if #kps == 0 then return ColorSequence.new(target) end
+	local out = table.create(#kps)
+	for i, kp in ipairs(kps) do
+		local lum = (kp.Value.R + kp.Value.G + kp.Value.B) / 3
+		local factor = math.clamp(0.58 + lum * 0.85, 0.35, 1.35)
+		out[i] = ColorSequenceKeypoint.new(kp.Time, Color3.new(
+			math.clamp(target.R * factor, 0, 1),
+			math.clamp(target.G * factor, 0, 1),
+			math.clamp(target.B * factor, 0, 1)
+		))
+	end
+	return ColorSequence.new(out)
+end
+
+local function isProtected(obj: Instance): boolean
+	if obj == waterPart or obj:IsA("Terrain") or obj:IsDescendantOf(playerGui) then return true end
+	local char = player.Character
+	if char and obj:IsDescendantOf(char) then
+		if obj:FindFirstAncestorOfClass("Tool") then return false end
+		return not isVfxInstance(obj)
+	end
+	local cur = obj.Parent
+	for _ = 1, 5 do
+		if not cur then break end
+		if cur:IsA("Model") and cur:FindFirstChildOfClass("Humanoid") then return true end
+		cur = cur.Parent
+	end
+	if (obj:IsA("BasePart") or obj:IsA("MeshPart")) and not isSkillMeshOrPart(obj) then
+		return true
+	end
+	return false
+end
+
+local function getTargetProp(obj: Instance): string?
+	if obj:IsA("ParticleEmitter") or obj:IsA("Trail") or obj:IsA("Beam") or obj:IsA("Light") then return "Color" end
+	if obj:IsA("Highlight") then return "FillColor" end
+	if obj:IsA("SpecialMesh") and hasVfxAncestor(obj.Parent or obj) then return "VertexColor" end
+	if (obj:IsA("ImageLabel") or obj:IsA("ImageButton")) and (obj:FindFirstAncestorOfClass("BillboardGui") or obj:FindFirstAncestorOfClass("SurfaceGui")) then
+		return "ImageColor3"
+	end
+	if isSkillMeshOrPart(obj) then return "Color" end
 	return nil
 end
 
-local function getColorForObject(obj: Instance): Color3?
-	if not isApplied then return nil end
-	local groupKey = getGroupKeyForObject(obj)
-	if not groupKey then return nil end
-	return groupAssignments[groupKey] or selectedColor
-end
-
--- ==================== SCREEN GUI ====================
-local screenGui = Instance.new("ScreenGui")
-screenGui.Name = "kurodeck/phungminhhoa"
-screenGui.ResetOnSpawn = false
-screenGui.IgnoreGuiInset = true
-screenGui.DisplayOrder = 999
-screenGui.Parent = playerGui
-
-local mainFrame = Instance.new("Frame")
-mainFrame.Name = "MainFrame"
-mainFrame.Size = UDim2.new(0, 720, 0, 356)
-mainFrame.Position = UDim2.new(0.5, -360, 0.5, -178)
-mainFrame.BackgroundColor3 = Color3.fromRGB(16, 12, 30)
-mainFrame.BackgroundTransparency = 1
-mainFrame.BorderSizePixel = 0
-mainFrame.ClipsDescendants = true
-mainFrame.Active = true
-mainFrame.Parent = screenGui
-
-local mainCorner = Instance.new("UICorner")
-mainCorner.CornerRadius = UDim.new(0, 18)
-mainCorner.Parent = mainFrame
-
--- Ảnh nền menu (ID: 95162088913233)
-local menuBgImage = Instance.new("ImageLabel")
-menuBgImage.Name = "MenuBackgroundImage"
-menuBgImage.Size = UDim2.new(1, 0, 1, 0)
-menuBgImage.Position = UDim2.new(0, 0, 0, 0)
-menuBgImage.BackgroundColor3 = Color3.fromRGB(255, 255, 255)
-menuBgImage.BackgroundTransparency = 1
-menuBgImage.Image = MENU_BG_IMAGE_ID
-menuBgImage.ImageColor3 = Color3.fromRGB(255, 255, 255)
-menuBgImage.ImageTransparency = 0
-menuBgImage.ScaleType = Enum.ScaleType.Crop
-menuBgImage.BorderSizePixel = 0
-menuBgImage.ZIndex = 1
-menuBgImage.Parent = mainFrame
-
-local menuBgCorner = Instance.new("UICorner")
-menuBgCorner.CornerRadius = UDim.new(0, 18)
-menuBgCorner.Parent = menuBgImage
-
-local bgOverlay = Instance.new("Frame")
-bgOverlay.Name = "BackgroundOverlay"
-bgOverlay.Size = UDim2.new(1, 0, 1, 0)
-bgOverlay.Position = UDim2.new(0, 0, 0, 0)
-bgOverlay.BackgroundColor3 = Color3.fromRGB(14, 12, 26)
-bgOverlay.BackgroundTransparency = 0.85
-bgOverlay.BorderSizePixel = 0
-bgOverlay.ZIndex = 2
-bgOverlay.Parent = mainFrame
-
-local bgOverlayCorner = Instance.new("UICorner")
-bgOverlayCorner.CornerRadius = UDim.new(0, 18)
-bgOverlayCorner.Parent = bgOverlay
-
-local mainStroke = Instance.new("UIStroke")
-mainStroke.Thickness = 2.8
-mainStroke.Parent = mainFrame
-
-local rgbGradient = Instance.new("UIGradient")
-rgbGradient.Color = ColorSequence.new({
-	ColorSequenceKeypoint.new(0.00, Color3.fromRGB(255, 65, 155)),
-	ColorSequenceKeypoint.new(0.25, Color3.fromRGB(165, 80, 255)),
-	ColorSequenceKeypoint.new(0.50, Color3.fromRGB(65, 195, 255)),
-	ColorSequenceKeypoint.new(0.75, Color3.fromRGB(85, 235, 180)),
-	ColorSequenceKeypoint.new(1.00, Color3.fromRGB(255, 130, 210))
-})
-rgbGradient.Parent = mainStroke
-
-RunService.RenderStepped:Connect(function(dt)
-	rgbGradient.Rotation = (rgbGradient.Rotation + dt * 75) % 360
-end)
-
--- Header + Logo "K" + Nút chuyển Tab
-local headerBg = Instance.new("Frame")
-headerBg.Size = UDim2.new(1, -24, 0, 42)
-headerBg.Position = UDim2.new(0, 12, 0, 10)
-headerBg.BackgroundColor3 = Color3.fromRGB(26, 20, 46)
-headerBg.BackgroundTransparency = 0.65
-headerBg.BorderSizePixel = 0
-headerBg.ZIndex = 4
-headerBg.Parent = mainFrame
-
-local headerCorner = Instance.new("UICorner")
-headerCorner.CornerRadius = UDim.new(0, 12)
-headerCorner.Parent = headerBg
-
-local headerStroke = Instance.new("UIStroke")
-headerStroke.Thickness = 1.3
-headerStroke.Color = Color3.fromRGB(175, 145, 255)
-headerStroke.Transparency = 0.25
-headerStroke.Parent = headerBg
-
-local logoBadge = Instance.new("Frame")
-logoBadge.Name = "KuroDeckLogo"
-logoBadge.Size = UDim2.new(0, 28, 0, 28)
-logoBadge.Position = UDim2.new(0, 8, 0.5, -14)
-logoBadge.BackgroundColor3 = Color3.fromRGB(22, 16, 40)
-logoBadge.BackgroundTransparency = 0.2
-logoBadge.BorderSizePixel = 0
-logoBadge.ZIndex = 5
-logoBadge.Parent = headerBg
-
-local logoCorner = Instance.new("UICorner")
-logoCorner.CornerRadius = UDim.new(1, 0)
-logoCorner.Parent = logoBadge
-
-local logoStroke = Instance.new("UIStroke")
-logoStroke.Thickness = 2.2
-logoStroke.Parent = logoBadge
-
-local logoGradient = Instance.new("UIGradient")
-logoGradient.Color = rgbGradient.Color
-logoGradient.Parent = logoStroke
-
-local logoText = Instance.new("TextLabel")
-logoText.Size = UDim2.new(1, 0, 1, 0)
-logoText.BackgroundTransparency = 1
-logoText.Text = "K"
-logoText.TextColor3 = Color3.fromRGB(255, 255, 255)
-logoText.Font = Enum.Font.GothamBlack
-logoText.TextSize = 14
-logoText.ZIndex = 6
-logoText.Parent = logoBadge
-styleReadableText(logoText, 0.2)
-
-local titleLabel = Instance.new("TextLabel")
-titleLabel.Size = UDim2.new(0, 220, 1, 0)
-titleLabel.Position = UDim2.new(0, 44, 0, 0)
-titleLabel.BackgroundTransparency = 1
-titleLabel.Text = "kurodeck/phungminhhoa"
-titleLabel.TextXAlignment = Enum.TextXAlignment.Left
-titleLabel.TextColor3 = Color3.fromRGB(255, 255, 255)
-titleLabel.Font = Enum.Font.GothamBold
-titleLabel.TextSize = 12.5
-titleLabel.ZIndex = 5
-titleLabel.Parent = headerBg
-styleReadableText(titleLabel, 0.2)
-
-local tabColorBtn = Instance.new("TextButton")
-tabColorBtn.Size = UDim2.new(0, 92, 0, 26)
-tabColorBtn.Position = UDim2.new(0, 275, 0.5, -13)
-tabColorBtn.BackgroundColor3 = Color3.fromRGB(122, 74, 245)
-tabColorBtn.BackgroundTransparency = 0.12
-tabColorBtn.Text = "Chọn màu"
-tabColorBtn.TextColor3 = Color3.fromRGB(255, 255, 255)
-tabColorBtn.Font = Enum.Font.GothamBold
-tabColorBtn.TextSize = 11
-tabColorBtn.BorderSizePixel = 0
-tabColorBtn.ZIndex = 5
-tabColorBtn.Parent = headerBg
-styleReadableText(tabColorBtn, 0.25)
-
-local tcCorner = Instance.new("UICorner")
-tcCorner.CornerRadius = UDim.new(0, 8)
-tcCorner.Parent = tabColorBtn
-
-local tabTemplateBtn = Instance.new("TextButton")
-tabTemplateBtn.Size = UDim2.new(0, 74, 0, 26)
-tabTemplateBtn.Position = UDim2.new(0, 375, 0.5, -13)
-tabTemplateBtn.BackgroundColor3 = Color3.fromRGB(28, 22, 48)
-tabTemplateBtn.BackgroundTransparency = 0.52
-tabTemplateBtn.Text = "Mẫu"
-tabTemplateBtn.TextColor3 = Color3.fromRGB(235, 228, 255)
-tabTemplateBtn.Font = Enum.Font.GothamBold
-tabTemplateBtn.TextSize = 11
-tabTemplateBtn.BorderSizePixel = 0
-tabTemplateBtn.ZIndex = 5
-tabTemplateBtn.Parent = headerBg
-styleReadableText(tabTemplateBtn, 0.25)
-
-local ttCorner = Instance.new("UICorner")
-ttCorner.CornerRadius = UDim.new(0, 8)
-ttCorner.Parent = tabTemplateBtn
-
-local colorTabPage = Instance.new("Frame")
-colorTabPage.Name = "ColorTabPage"
-colorTabPage.Size = UDim2.new(1, 0, 1, -56)
-colorTabPage.Position = UDim2.new(0, 0, 0, 56)
-colorTabPage.BackgroundTransparency = 1
-colorTabPage.BorderSizePixel = 0
-colorTabPage.ZIndex = 3
-colorTabPage.Parent = mainFrame
-
-local templateTabPage = Instance.new("Frame")
-templateTabPage.Name = "TemplateTabPage"
-templateTabPage.Size = UDim2.new(1, 0, 1, -56)
-templateTabPage.Position = UDim2.new(0, 0, 0, 56)
-templateTabPage.BackgroundTransparency = 1
-templateTabPage.BorderSizePixel = 0
-templateTabPage.Visible = false
-templateTabPage.ZIndex = 3
-templateTabPage.Parent = mainFrame
-
-local function switchTab(tabName: string)
-	local isColor = (tabName == "Color")
-	colorTabPage.Visible = isColor
-	templateTabPage.Visible = not isColor
-
-	tabColorBtn.BackgroundColor3 = isColor and Color3.fromRGB(122, 74, 245) or Color3.fromRGB(28, 22, 48)
-	tabColorBtn.BackgroundTransparency = isColor and 0.12 or 0.52
-	tabColorBtn.TextColor3 = isColor and Color3.fromRGB(255, 255, 255) or Color3.fromRGB(235, 228, 255)
-
-	tabTemplateBtn.BackgroundColor3 = (not isColor) and Color3.fromRGB(122, 74, 245) or Color3.fromRGB(28, 22, 48)
-	tabTemplateBtn.BackgroundTransparency = (not isColor) and 0.12 or 0.52
-	tabTemplateBtn.TextColor3 = (not isColor) and Color3.fromRGB(255, 255, 255) or Color3.fromRGB(235, 228, 255)
-end
-
-tabColorBtn.MouseButton1Click:Connect(function() switchTab("Color") end)
-tabTemplateBtn.MouseButton1Click:Connect(function() switchTab("Template") end)
-
--- ==================== KÉO THẢ MENU CHÍNH ====================
-local pickingWheel = false
-local pickingValue = false
-local pickingHueBar = false
-
-local function isPointerInput(input: InputObject): boolean
-	return input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch
-end
-
-local function isMoveInput(input: InputObject): boolean
-	return input.UserInputType == Enum.UserInputType.MouseMovement or input.UserInputType == Enum.UserInputType.Touch
-end
-
-do
-	local draggingMain = false
-	local dragStart = Vector2.zero
-	local startPos = UDim2.new()
-
-	mainFrame.InputBegan:Connect(function(input)
-		if isPointerInput(input) and not pickingWheel and not pickingValue and not pickingHueBar then
-			draggingMain = true
-			dragStart = Vector2.new(input.Position.X, input.Position.Y)
-			startPos = mainFrame.Position
-		end
-	end)
-
-	UserInputService.InputChanged:Connect(function(input)
-		if draggingMain and isMoveInput(input) then
-			local delta = Vector2.new(input.Position.X, input.Position.Y) - dragStart
-			mainFrame.Position = UDim2.new(
-				startPos.X.Scale,
-				startPos.X.Offset + delta.X,
-				startPos.Y.Scale,
-				startPos.Y.Offset + delta.Y
-			)
-		end
-	end)
-
-	UserInputService.InputEnded:Connect(function(input)
-		if isPointerInput(input) then
-			draggingMain = false
-		end
-	end)
-end
-
--- ==================== NÚT THU NHỎ TRÒN CHỮ "H" ====================
-local miniCircle = Instance.new("TextButton")
-miniCircle.Name = "MiniCircleH"
-miniCircle.Size = UDim2.new(0, 54, 0, 54)
-miniCircle.Position = UDim2.new(0.5, -27, 0.75, -27)
-miniCircle.BackgroundColor3 = Color3.fromRGB(22, 16, 40)
-miniCircle.BackgroundTransparency = 0.15
-miniCircle.Text = "H"
-miniCircle.TextColor3 = Color3.fromRGB(255, 255, 255)
-miniCircle.Font = Enum.Font.GothamBold
-miniCircle.TextSize = 22
-miniCircle.Visible = false
-miniCircle.ZIndex = 20
-miniCircle.Parent = screenGui
-styleReadableText(miniCircle, 0.2)
-
-local miniCorner = Instance.new("UICorner")
-miniCorner.CornerRadius = UDim.new(1, 0)
-miniCorner.Parent = miniCircle
-
-local miniStroke = Instance.new("UIStroke")
-miniStroke.Thickness = 2.6
-miniStroke.Parent = miniCircle
-
-local miniGradient = Instance.new("UIGradient")
-miniGradient.Color = rgbGradient.Color
-miniGradient.Parent = miniStroke
-
-RunService.RenderStepped:Connect(function(dt)
-	if miniCircle.Visible then
-		miniGradient.Rotation = (miniGradient.Rotation + dt * 110) % 360
-	end
-end)
-
-local function toggleMenuVisibility()
-	if mainFrame.Visible then
-		mainFrame.Visible = false
-		miniCircle.Position = UDim2.new(
-			mainFrame.Position.X.Scale,
-			mainFrame.Position.X.Offset + mainFrame.Size.X.Offset + 12,
-			mainFrame.Position.Y.Scale,
-			mainFrame.Position.Y.Offset + 110
-		)
-		miniCircle.Visible = true
-	else
-		miniCircle.Visible = false
-		mainFrame.Visible = true
-	end
-end
-
-UserInputService.InputBegan:Connect(function(input, gameProcessed)
-	if not gameProcessed and input.KeyCode == Enum.KeyCode.RightShift then
-		toggleMenuVisibility()
-	end
-end)
-
-do
-	local draggingCircle = false
-	local dragMoved = false
-	local dragStartPos = Vector2.zero
-	local startGuiPos = UDim2.new()
-
-	miniCircle.InputBegan:Connect(function(input)
-		if isPointerInput(input) then
-			draggingCircle = true
-			dragMoved = false
-			dragStartPos = Vector2.new(input.Position.X, input.Position.Y)
-			startGuiPos = miniCircle.Position
-		end
-	end)
-
-	UserInputService.InputChanged:Connect(function(input)
-		if draggingCircle and isMoveInput(input) then
-			local delta = Vector2.new(input.Position.X, input.Position.Y) - dragStartPos
-			if delta.Magnitude > 5 then
-				dragMoved = true
-			end
-			miniCircle.Position = UDim2.new(
-				startGuiPos.X.Scale,
-				startGuiPos.X.Offset + delta.X,
-				startGuiPos.Y.Scale,
-				startGuiPos.Y.Offset + delta.Y
-			)
-		end
-	end)
-
-	miniCircle.InputEnded:Connect(function(input)
-		if isPointerInput(input) and draggingCircle then
-			draggingCircle = false
-			if not dragMoved then
-				miniCircle.Visible = false
-				mainFrame.Visible = true
-			end
-		end
-	end)
-end
-
-local minBtn = Instance.new("TextButton")
-minBtn.Size = UDim2.new(0, 30, 0, 24)
-minBtn.Position = UDim2.new(1, -74, 0.5, -12)
-minBtn.BackgroundTransparency = 1
-minBtn.Text = "—"
-minBtn.TextColor3 = Color3.fromRGB(235, 228, 255)
-minBtn.Font = Enum.Font.GothamBold
-minBtn.TextSize = 14
-minBtn.ZIndex = 5
-minBtn.Parent = headerBg
-styleReadableText(minBtn, 0.2)
-
-minBtn.MouseButton1Click:Connect(function()
-	if mainFrame.Visible then
-		toggleMenuVisibility()
-	end
-end)
-
-local closeBtn = Instance.new("TextButton")
-closeBtn.Size = UDim2.new(0, 30, 0, 24)
-closeBtn.Position = UDim2.new(1, -38, 0.5, -12)
-closeBtn.BackgroundTransparency = 1
-closeBtn.Text = "✕"
-closeBtn.TextColor3 = Color3.fromRGB(235, 228, 255)
-closeBtn.Font = Enum.Font.GothamBold
-closeBtn.TextSize = 14
-closeBtn.ZIndex = 5
-closeBtn.Parent = headerBg
-styleReadableText(closeBtn, 0.2)
-
-closeBtn.MouseButton1Click:Connect(function()
-	screenGui:Destroy()
-end)
-
--- ==================== LƯU GỐC & ĐỔI MÀU TRIỆT ĐỂ ====================
-local function backupInstance(obj: Instance)
-	if originalData[obj] then return end
-	if obj:IsA("MeshPart") then
-		originalData[obj] = { Kind = "MeshPart", Color = obj.Color, TextureID = obj.TextureID }
-	elseif obj:IsA("SpecialMesh") then
-		originalData[obj] = { Kind = "SpecialMesh", VertexColor = obj.VertexColor, TextureId = obj.TextureId }
-	elseif obj:IsA("BasePart") or obj:IsA("Decal") or obj:IsA("Texture") or obj:IsA("Light") then
-		originalData[obj] = { Kind = "ColorProp", Color = obj.Color }
-	elseif obj:IsA("ParticleEmitter") or obj:IsA("Trail") or obj:IsA("Beam") then
-		originalData[obj] = { Kind = "ColorSeq", Color = obj.Color, LightEmission = obj.LightEmission }
+local function backupOnce(obj: Instance)
+	if originalProps[obj] then return end
+	if obj:IsA("ParticleEmitter") or obj:IsA("Trail") or obj:IsA("Beam") then
+		originalProps[obj] = { Kind = "Seq", Color = obj.Color, LightEmission = obj.LightEmission }
+	elseif obj:IsA("Light") then
+		originalProps[obj] = { Kind = "Light", Color = obj.Color, Brightness = obj.Brightness }
 	elseif obj:IsA("Highlight") then
-		originalData[obj] = { Kind = "Highlight", FillColor = obj.FillColor, OutlineColor = obj.OutlineColor }
-	end
-end
-
-local function colorizeObjectWithAssignedColor(obj: Instance)
-	local targetColor = getColorForObject(obj)
-	if not targetColor then return end
-
-	backupInstance(obj)
-	if obj:IsA("MeshPart") then
-		obj.TextureID = ""
-		obj.Color = targetColor
+		originalProps[obj] = { Kind = "HL", Fill = obj.FillColor, Outline = obj.OutlineColor }
 	elseif obj:IsA("SpecialMesh") then
-		obj.TextureId = ""
-		obj.VertexColor = Vector3.new(targetColor.R, targetColor.G, targetColor.B)
-	elseif obj:IsA("BasePart") or obj:IsA("Decal") or obj:IsA("Texture") or obj:IsA("Light") then
-		obj.Color = targetColor
-	elseif obj:IsA("ParticleEmitter") or obj:IsA("Trail") or obj:IsA("Beam") then
-		obj.Color = ColorSequence.new(targetColor)
-		obj.LightEmission = 0.85
+		originalProps[obj] = { Kind = "Mesh", VertexColor = obj.VertexColor }
+	elseif obj:IsA("ImageLabel") or obj:IsA("ImageButton") then
+		originalProps[obj] = { Kind = "Img", ImageColor3 = obj.ImageColor3 }
+	elseif isSkillMeshOrPart(obj) then
+		originalProps[obj] = { Kind = "SkillPart", Color = obj.Color }
+	end
+end
+
+local function paintObject(obj: Instance)
+	if not state.applied or isProtected(obj) then return end
+	local colP = groupAssignments.ParticleTrail or state.selected
+	local colB = groupAssignments.BeamLight or state.selected
+	local colM = groupAssignments.PartMesh or state.selected
+	backupOnce(obj)
+
+	if obj:IsA("ParticleEmitter") or obj:IsA("Trail") then
+		obj.Color = remapSequence(obj.Color, colP)
+		obj.LightEmission = math.max(obj.LightEmission, 0.72)
+	elseif obj:IsA("Beam") then
+		obj.Color = remapSequence(obj.Color, colB)
+		obj.LightEmission = math.max(obj.LightEmission, 0.72)
+	elseif obj:IsA("Light") then
+		obj.Color, obj.Brightness = colB, math.max(obj.Brightness, 2)
 	elseif obj:IsA("Highlight") then
-		obj.FillColor = targetColor
-		obj.OutlineColor = targetColor
+		obj.FillColor, obj.OutlineColor = colP, colB
+	elseif obj:IsA("SpecialMesh") then
+		obj.VertexColor = Vector3.new(colM.R, colM.G, colM.B)
+	elseif (obj:IsA("ImageLabel") or obj:IsA("ImageButton")) and (obj:FindFirstAncestorOfClass("BillboardGui") or obj:FindFirstAncestorOfClass("SurfaceGui")) then
+		obj.ImageColor3 = colP
+	elseif isSkillMeshOrPart(obj) then
+		obj.Color = colM
 	end
 end
 
-local function colorizeTree(rootObj: Instance)
-	colorizeObjectWithAssignedColor(rootObj)
-	for _, desc in ipairs(rootObj:GetDescendants()) do
-		colorizeObjectWithAssignedColor(desc)
-	end
+local function releaseLock(obj: Instance)
+	local e = activeLocks[obj]
+	if not e then return end
+	if e.conn then e.conn:Disconnect() end
+	activeLocks[obj] = nil
+	lockCount = math.max(0, lockCount - 1)
 end
 
-local function applyAssignedColorsEverywhere()
-	if not isApplied then return end
-
-	local character = player.Character
-	local rootPos: Vector3? = nil
-	if character then
-		local root = character:FindFirstChild("HumanoidRootPart") or character:FindFirstChildWhichIsA("BasePart")
-		if root then rootPos = root.Position end
-
-		for _, item in ipairs(character:GetChildren()) do
-			if item:IsA("Tool") then
-				colorizeTree(item)
-			end
-		end
-		for _, desc in ipairs(character:GetDescendants()) do
-			if getGroupKeyForObject(desc) then
-				colorizeObjectWithAssignedColor(desc)
-			end
-		end
+local function attachLock(obj: Instance)
+	if activeLocks[obj] or isProtected(obj) then return end
+	local prop = getTargetProp(obj)
+	if not prop then return end
+	local ok, sig = pcall(function() return obj:GetPropertyChangedSignal(prop) end)
+	if not ok or not sig then return end
+	if lockCount >= CONFIG.MaxLocks then
+		for k in pairs(activeLocks) do releaseLock(k); break end
 	end
-
-	local backpack = player:FindFirstChild("Backpack")
-	if backpack then
-		for _, item in ipairs(backpack:GetChildren()) do
-			if item:IsA("Tool") then
-				colorizeTree(item)
-			end
-		end
-	end
-
-	if rootPos then
-		for _, child in ipairs(workspace:GetChildren()) do
-			if child ~= character and not isAnyCharacterOrNpc(child) and not isMapOrEnvironmentPart(child) then
-				if child:IsA("Folder") or child:IsA("Model") then
-					for _, desc in ipairs(child:GetDescendants()) do
-						if getGroupKeyForObject(desc) then
-							colorizeObjectWithAssignedColor(desc)
-						end
-					end
-				elseif getGroupKeyForObject(child) then
-					colorizeObjectWithAssignedColor(child)
-				end
-			end
-		end
-	end
-
-	if workspace.CurrentCamera then
-		for _, desc in ipairs(workspace.CurrentCamera:GetDescendants()) do
-			if getGroupKeyForObject(desc) then
-				colorizeObjectWithAssignedColor(desc)
-			end
-		end
-	end
-
-	for rootObj in pairs(watchedRoots) do
-		if rootObj and rootObj.Parent then
-			colorizeTree(rootObj)
-		else
-			watchedRoots[rootObj] = nil
-		end
-	end
-end
-
-local function resetAllColors()
-	for obj, data in pairs(originalData) do
-		if obj and obj.Parent then
-			if data.Kind == "MeshPart" then
-				obj.TextureID = data.TextureID
-				obj.Color = data.Color
-			elseif data.Kind == "SpecialMesh" then
-				obj.VertexColor = data.VertexColor
-				obj.TextureId = data.TextureId
-			elseif data.Kind == "ColorProp" then
-				obj.Color = data.Color
-			elseif data.Kind == "ColorSeq" then
-				obj.Color = data.Color
-				if data.LightEmission ~= nil then
-					obj.LightEmission = data.LightEmission
-				end
-			elseif data.Kind == "Highlight" then
-				obj.FillColor = data.FillColor
-				obj.OutlineColor = data.OutlineColor
-			end
-		end
-	end
-	table.clear(originalData)
-end
-
-local function watchEffectRoot(rootObj: Instance)
-	if watchedRoots[rootObj] then return end
-	watchedRoots[rootObj] = true
-	colorizeTree(rootObj)
-
-	local conn: RBXScriptConnection?
-	conn = rootObj.DescendantAdded:Connect(function(desc)
-		if isApplied then colorizeObjectWithAssignedColor(desc) end
+	local e: LockEntry = { conn = nil, expiresAt = os.clock() + CONFIG.LockTtl }
+	activeLocks[obj] = e
+	lockCount += 1
+	local busy = false
+	e.conn = sig:Connect(function()
+		if busy or not state.applied or os.clock() > e.expiresAt then return end
+		busy = true; paintObject(obj); busy = false
 	end)
-
-	task.spawn(function()
-		for _ = 1, 48 do
-			task.wait(0.25)
-			if not rootObj or not rootObj.Parent then break end
-			if isApplied then colorizeTree(rootObj) end
-		end
-		if conn then conn:Disconnect() end
-		watchedRoots[rootObj] = nil
-	end)
+	obj.Destroying:Once(function() releaseLock(obj) end)
 end
 
--- ==================== TAB 1: CHỌN MÀU ====================
-local wheelSize = 132
-local colorWheel = Instance.new("Frame")
-colorWheel.Size = UDim2.new(0, wheelSize, 0, wheelSize)
-colorWheel.Position = UDim2.new(0, 18, 0, 8)
-colorWheel.BackgroundColor3 = Color3.fromRGB(255, 255, 255)
-colorWheel.BorderSizePixel = 0
-colorWheel.ZIndex = 4
-colorWheel.Parent = colorTabPage
-
-local wheelCorner = Instance.new("UICorner")
-wheelCorner.CornerRadius = UDim.new(1, 0)
-wheelCorner.Parent = colorWheel
-
-local wheelStroke = Instance.new("UIStroke")
-wheelStroke.Thickness = 2.4
-wheelStroke.Color = Color3.fromRGB(210, 145, 255)
-wheelStroke.Transparency = 0.2
-wheelStroke.Parent = colorWheel
-
-local wheelGradient = Instance.new("UIGradient")
-wheelGradient.Color = ColorSequence.new({
-	ColorSequenceKeypoint.new(0.00, Color3.fromHSV(0.00, 1, 1)),
-	ColorSequenceKeypoint.new(0.17, Color3.fromHSV(0.17, 1, 1)),
-	ColorSequenceKeypoint.new(0.33, Color3.fromHSV(0.33, 1, 1)),
-	ColorSequenceKeypoint.new(0.50, Color3.fromHSV(0.50, 1, 1)),
-	ColorSequenceKeypoint.new(0.67, Color3.fromHSV(0.67, 1, 1)),
-	ColorSequenceKeypoint.new(0.83, Color3.fromHSV(0.83, 1, 1)),
-	ColorSequenceKeypoint.new(1.00, Color3.fromHSV(1.00, 1, 1))
-})
-wheelGradient.Parent = colorWheel
-
-local centerTint = Instance.new("Frame")
-centerTint.Size = UDim2.new(0.52, 0, 0.52, 0)
-centerTint.Position = UDim2.new(0.24, 0, 0.24, 0)
-centerTint.BackgroundColor3 = Color3.fromRGB(16, 13, 30)
-centerTint.BackgroundTransparency = 0.45
-centerTint.BorderSizePixel = 0
-centerTint.ZIndex = 4
-centerTint.Parent = colorWheel
-
-local centerTintCorner = Instance.new("UICorner")
-centerTintCorner.CornerRadius = UDim.new(1, 0)
-centerTintCorner.Parent = centerTint
-
-local wheelPicker = Instance.new("Frame")
-wheelPicker.Size = UDim2.new(0, 16, 0, 16)
-wheelPicker.Position = UDim2.new(0.5, -8, 0.5, -8)
-wheelPicker.BackgroundColor3 = selectedColor
-wheelPicker.BorderSizePixel = 0
-wheelPicker.ZIndex = 6
-wheelPicker.Parent = colorWheel
-
-local pickerCorner = Instance.new("UICorner")
-pickerCorner.CornerRadius = UDim.new(1, 0)
-pickerCorner.Parent = wheelPicker
-
-local pickerStroke = Instance.new("UIStroke")
-pickerStroke.Thickness = 2.4
-pickerStroke.Color = Color3.fromRGB(255, 255, 255)
-pickerStroke.Parent = wheelPicker
-
-local valBar = Instance.new("Frame")
-valBar.Size = UDim2.new(0, 12, 0, wheelSize)
-valBar.Position = UDim2.new(0, 162, 0, 8)
-valBar.BackgroundColor3 = Color3.fromRGB(255, 255, 255)
-valBar.BorderSizePixel = 0
-valBar.ZIndex = 4
-valBar.Parent = colorTabPage
-
-local valBarCorner = Instance.new("UICorner")
-valBarCorner.CornerRadius = UDim.new(1, 0)
-valBarCorner.Parent = valBar
-
-local valGradient = Instance.new("UIGradient")
-valGradient.Rotation = 90
-valGradient.Color = ColorSequence.new({
-	ColorSequenceKeypoint.new(0.00, Color3.fromRGB(255, 255, 255)),
-	ColorSequenceKeypoint.new(0.50, Color3.fromRGB(145, 95, 255)),
-	ColorSequenceKeypoint.new(1.00, Color3.fromRGB(18, 14, 34))
-})
-valGradient.Parent = valBar
-
-local valKnob = Instance.new("TextButton")
-valKnob.Size = UDim2.new(0, 18, 0, 10)
-valKnob.Position = UDim2.new(0.5, -9, 0, -5)
-valKnob.BackgroundColor3 = Color3.fromRGB(255, 255, 255)
-valKnob.Text = ""
-valKnob.BorderSizePixel = 0
-valKnob.ZIndex = 7
-valKnob.Parent = valBar
-
-local valKnobCorner = Instance.new("UICorner")
-valKnobCorner.CornerRadius = UDim.new(1, 0)
-valKnobCorner.Parent = valKnob
-
-local hueBar = Instance.new("Frame")
-hueBar.Name = "HueSliderBar"
-hueBar.Size = UDim2.new(0, 366, 0, 18)
-hueBar.Position = UDim2.new(0, 18, 0, 152)
-hueBar.BackgroundColor3 = Color3.fromRGB(255, 255, 255)
-hueBar.BorderSizePixel = 0
-hueBar.Active = true
-hueBar.ZIndex = 4
-hueBar.Parent = colorTabPage
-
-local hueBarCorner = Instance.new("UICorner")
-hueBarCorner.CornerRadius = UDim.new(1, 0)
-hueBarCorner.Parent = hueBar
-
-local hueBarStroke = Instance.new("UIStroke")
-hueBarStroke.Thickness = 1.4
-hueBarStroke.Color = Color3.fromRGB(215, 165, 255)
-hueBarStroke.Transparency = 0.35
-hueBarStroke.Parent = hueBar
-
-local hueBarGradient = Instance.new("UIGradient")
-hueBarGradient.Color = ColorSequence.new({
-	ColorSequenceKeypoint.new(0.00, Color3.fromRGB(255, 55, 85)),
-	ColorSequenceKeypoint.new(0.17, Color3.fromRGB(255, 185, 45)),
-	ColorSequenceKeypoint.new(0.33, Color3.fromRGB(70, 235, 120)),
-	ColorSequenceKeypoint.new(0.50, Color3.fromRGB(45, 220, 255)),
-	ColorSequenceKeypoint.new(0.67, Color3.fromRGB(85, 115, 255)),
-	ColorSequenceKeypoint.new(0.83, Color3.fromRGB(190, 75, 255)),
-	ColorSequenceKeypoint.new(1.00, Color3.fromRGB(255, 65, 175))
-})
-hueBarGradient.Parent = hueBar
-
-local hueKnob = Instance.new("TextButton")
-hueKnob.Size = UDim2.new(0, 22, 0, 22)
-hueKnob.Position = UDim2.new(currentHue, -11, 0.5, -11)
-hueKnob.BackgroundColor3 = selectedColor
-hueKnob.Text = ""
-hueKnob.BorderSizePixel = 0
-hueKnob.ZIndex = 8
-hueKnob.Parent = hueBar
-
-local hueKnobCorner = Instance.new("UICorner")
-hueKnobCorner.CornerRadius = UDim.new(1, 0)
-hueKnobCorner.Parent = hueKnob
-
-local hueKnobStroke = Instance.new("UIStroke")
-hueKnobStroke.Thickness = 2.2
-hueKnobStroke.Color = Color3.fromRGB(255, 255, 255)
-hueKnobStroke.Parent = hueKnob
-
-local currentColorSwatch = Instance.new("Frame")
-currentColorSwatch.Size = UDim2.new(0, 34, 0, 34)
-currentColorSwatch.Position = UDim2.new(0, 188, 0, 8)
-currentColorSwatch.BackgroundColor3 = selectedColor
-currentColorSwatch.BorderSizePixel = 0
-currentColorSwatch.ZIndex = 4
-currentColorSwatch.Parent = colorTabPage
-
-local swatchCorner = Instance.new("UICorner")
-swatchCorner.CornerRadius = UDim.new(0, 9)
-swatchCorner.Parent = currentColorSwatch
-
-local swatchStroke = Instance.new("UIStroke")
-swatchStroke.Thickness = 1.3
-swatchStroke.Color = Color3.fromRGB(220, 180, 255)
-swatchStroke.Transparency = 0.35
-swatchStroke.Parent = currentColorSwatch
-
-local function syncWheelAndKnobFromHSV()
-	selectedColor = Color3.fromHSV(currentHue, currentSat, currentVal)
-	wheelPicker.BackgroundColor3 = selectedColor
-	valKnob.BackgroundColor3 = selectedColor
-	hueKnob.BackgroundColor3 = selectedColor
-	currentColorSwatch.BackgroundColor3 = selectedColor
-	hueKnob.Position = UDim2.new(math.clamp(currentHue, 0, 1), -11, 0.5, -11)
-
-	local radius = colorWheel.AbsoluteSize.X / 2
-	if radius > 0 then
-		local angle = (currentHue * math.pi * 2) - math.pi
-		local dist = math.clamp(currentSat, 0.2, 1) * radius
-		local x = math.cos(angle) * dist
-		local y = math.sin(angle) * dist
-		wheelPicker.Position = UDim2.new(0, radius + x - 8, 0, radius + y - 8)
+local function enqueue(obj: Instance)
+	if state.fixLag and not isCharacterPart(obj) and not isVfxInstance(obj) then
+		if obj:IsA("Decal") or obj:IsA("Texture") then obj.Transparency = 1 end
 	end
-end
-
-local function updateFromWheel(mousePos: Vector2)
-	local radius = colorWheel.AbsoluteSize.X / 2
-	if radius <= 0 then return end
-	local center = colorWheel.AbsolutePosition + Vector2.new(radius, radius)
-	local offset = mousePos - center
-	local dist = math.min(offset.Magnitude, radius)
-	currentSat = math.clamp(dist / radius, 0.2, 1)
-
-	local angle = math.atan2(offset.Y, offset.X)
-	currentHue = ((angle + math.pi) / (math.pi * 2)) % 1
-	syncWheelAndKnobFromHSV()
-end
-
-local function updateFromValueBar(mouseY: number)
-	local topY = valBar.AbsolutePosition.Y
-	local height = valBar.AbsoluteSize.Y
-	if height <= 0 then return end
-	local ratio = math.clamp((mouseY - topY) / height, 0, 1)
-	currentVal = 1 - (ratio * 0.92)
-	valKnob.Position = UDim2.new(0.5, -9, ratio, -5)
-	syncWheelAndKnobFromHSV()
-end
-
-local function updateFromHueBar(pointerX: number)
-	local leftX = hueBar.AbsolutePosition.X
-	local width = hueBar.AbsoluteSize.X
-	if width <= 0 then return end
-	local ratio = math.clamp((pointerX - leftX) / width, 0, 1)
-	currentHue = ratio
-	currentSat = math.max(currentSat, 0.85)
-	syncWheelAndKnobFromHSV()
-end
-
-colorWheel.InputBegan:Connect(function(input)
-	if isPointerInput(input) then
-		pickingWheel = true
-		updateFromWheel(Vector2.new(input.Position.X, input.Position.Y))
-	end
-end)
-
-valBar.InputBegan:Connect(function(input)
-	if isPointerInput(input) then
-		pickingValue = true
-		updateFromValueBar(input.Position.Y)
-	end
-end)
-
-valKnob.InputBegan:Connect(function(input)
-	if isPointerInput(input) then
-		pickingValue = true
-	end
-end)
-
-hueBar.InputBegan:Connect(function(input)
-	if isPointerInput(input) then
-		pickingHueBar = true
-		updateFromHueBar(input.Position.X)
-	end
-end)
-
-hueKnob.InputBegan:Connect(function(input)
-	if isPointerInput(input) then
-		pickingHueBar = true
-	end
-end)
-
-UserInputService.InputChanged:Connect(function(input)
-	if isMoveInput(input) then
-		if pickingWheel then
-			updateFromWheel(Vector2.new(input.Position.X, input.Position.Y))
-		elseif pickingValue then
-			updateFromValueBar(input.Position.Y)
-		elseif pickingHueBar then
-			updateFromHueBar(input.Position.X)
-		end
-	end
-end)
-
-UserInputService.InputEnded:Connect(function(input)
-	if isPointerInput(input) then
-		pickingWheel = false
-		pickingValue = false
-		pickingHueBar = false
-	end
-end)
-
-local coordTitle = Instance.new("TextLabel")
-coordTitle.Size = UDim2.new(0, 120, 0, 14)
-coordTitle.Position = UDim2.new(0, 230, 0, 6)
-coordTitle.BackgroundTransparency = 1
-coordTitle.Text = "TỌA ĐỘ MÀU"
-coordTitle.TextXAlignment = Enum.TextXAlignment.Left
-coordTitle.TextColor3 = Color3.fromRGB(255, 255, 255)
-coordTitle.Font = Enum.Font.GothamBold
-coordTitle.TextSize = 10
-coordTitle.ZIndex = 4
-coordTitle.Parent = colorTabPage
-styleReadableText(coordTitle, 0.25)
-
-local coordXBox = Instance.new("TextBox")
-coordXBox.Size = UDim2.new(0, 48, 0, 22)
-coordXBox.Position = UDim2.new(0, 230, 0, 22)
-coordXBox.BackgroundColor3 = Color3.fromRGB(28, 22, 48)
-coordXBox.BackgroundTransparency = 0.55
-coordXBox.PlaceholderText = "X"
-coordXBox.Text = "702"
-coordXBox.TextColor3 = Color3.fromRGB(255, 255, 255)
-coordXBox.PlaceholderColor3 = Color3.fromRGB(205, 195, 240)
-coordXBox.Font = Enum.Font.GothamBold
-coordXBox.TextSize = 11
-coordXBox.BorderSizePixel = 0
-coordXBox.ZIndex = 4
-coordXBox.Parent = colorTabPage
-
-local cxCorner = Instance.new("UICorner")
-cxCorner.CornerRadius = UDim.new(0, 6)
-cxCorner.Parent = coordXBox
-
-local coordYBox = Instance.new("TextBox")
-coordYBox.Size = UDim2.new(0, 48, 0, 22)
-coordYBox.Position = UDim2.new(0, 284, 0, 22)
-coordYBox.BackgroundColor3 = Color3.fromRGB(28, 22, 48)
-coordYBox.BackgroundTransparency = 0.55
-coordYBox.PlaceholderText = "Y"
-coordYBox.Text = "510"
-coordYBox.TextColor3 = Color3.fromRGB(255, 255, 255)
-coordYBox.PlaceholderColor3 = Color3.fromRGB(205, 195, 240)
-coordYBox.Font = Enum.Font.GothamBold
-coordYBox.TextSize = 11
-coordYBox.BorderSizePixel = 0
-coordYBox.ZIndex = 4
-coordYBox.Parent = colorTabPage
-
-local cyCorner = Instance.new("UICorner")
-cyCorner.CornerRadius = UDim.new(0, 6)
-cyCorner.Parent = coordYBox
-
-local pickCoordBtn = Instance.new("TextButton")
-pickCoordBtn.Size = UDim2.new(0, 44, 0, 22)
-pickCoordBtn.Position = UDim2.new(0, 340, 0, 22)
-pickCoordBtn.BackgroundColor3 = Color3.fromRGB(92, 115, 255)
-pickCoordBtn.BackgroundTransparency = 0.16
-pickCoordBtn.Text = "Lấy"
-pickCoordBtn.TextColor3 = Color3.fromRGB(255, 255, 255)
-pickCoordBtn.Font = Enum.Font.GothamBold
-pickCoordBtn.TextSize = 11
-pickCoordBtn.BorderSizePixel = 0
-pickCoordBtn.ZIndex = 4
-pickCoordBtn.Parent = colorTabPage
-styleReadableText(pickCoordBtn, 0.25)
-
-local pickBtnCorner = Instance.new("UICorner")
-pickBtnCorner.CornerRadius = UDim.new(0, 6)
-pickBtnCorner.Parent = pickCoordBtn
-
-local function syncPickerFromColor(col: Color3)
-	local h, s, v = col:ToHSV()
-	currentHue = h
-	currentSat = s
-	currentVal = v
-	local ratio = math.clamp((1 - v) / 0.92, 0, 1)
-	valKnob.Position = UDim2.new(0.5, -9, ratio, -5)
-	syncWheelAndKnobFromHSV()
-end
-
-pickCoordBtn.MouseButton1Click:Connect(function()
-	local xVal = tonumber(coordXBox.Text)
-	local yVal = tonumber(coordYBox.Text)
-	if not xVal or not yVal then return end
-
-	local pt = Vector2.new(xVal, yVal)
-	local radius = colorWheel.AbsoluteSize.X / 2
-	local center = colorWheel.AbsolutePosition + Vector2.new(radius, radius)
-	if radius > 0 and (pt - center).Magnitude <= radius then
-		updateFromWheel(pt)
-		return
-	end
-
-	local hx = hueBar.AbsolutePosition.X
-	local hy = hueBar.AbsolutePosition.Y
-	local hw = hueBar.AbsoluteSize.X
-	local hh = hueBar.AbsoluteSize.Y
-	if hw > 0 and pt.X >= hx and pt.X <= hx + hw and pt.Y >= hy - 6 and pt.Y <= hy + hh + 6 then
-		updateFromHueBar(pt.X)
-		return
-	end
-
-	for _, guiObj in ipairs(screenGui:GetDescendants()) do
-		if guiObj:IsA("TextButton") and guiObj.Visible and guiObj ~= mainFrame then
-			local p = guiObj.AbsolutePosition
-			local s = guiObj.AbsoluteSize
-			if pt.X >= p.X and pt.X <= p.X + s.X and pt.Y >= p.Y and pt.Y <= p.Y + s.Y then
-				syncPickerFromColor(guiObj.BackgroundColor3)
-				return
+	if not state.applied or queuedSet[obj] or isProtected(obj) or not getTargetProp(obj) then return end
+	queuedSet[obj] = true
+	table.insert(queue, obj)
+	for _, delaySec in ipairs({ 0.06, 0.22 }) do
+		task.delay(delaySec, function()
+			if state.applied and obj.Parent and not queuedSet[obj] and not isProtected(obj) then
+				queuedSet[obj] = true
+				table.insert(queue, obj)
 			end
-		end
-	end
-
-	local vp = workspace.CurrentCamera and workspace.CurrentCamera.ViewportSize or Vector2.new(1920, 1080)
-	local nx = math.clamp(xVal / math.max(vp.X, 1), 0, 1)
-	local ny = math.clamp(yVal / math.max(vp.Y, 1), 0, 1)
-	currentHue = nx
-	currentSat = 0.9
-	currentVal = math.clamp(1 - (ny * 0.85), 0.15, 1)
-	syncWheelAndKnobFromHSV()
-end)
-
-local paletteContainer = Instance.new("Frame")
-paletteContainer.Size = UDim2.new(0, 196, 0, 88)
-paletteContainer.Position = UDim2.new(0, 188, 0, 54)
-paletteContainer.BackgroundColor3 = Color3.fromRGB(24, 19, 44)
-paletteContainer.BackgroundTransparency = 0.65
-paletteContainer.BorderSizePixel = 0
-paletteContainer.ZIndex = 4
-paletteContainer.Parent = colorTabPage
-
-local pcCorner = Instance.new("UICorner")
-pcCorner.CornerRadius = UDim.new(0, 11)
-pcCorner.Parent = paletteContainer
-
-local pcStroke = Instance.new("UIStroke")
-pcStroke.Thickness = 1.2
-pcStroke.Color = Color3.fromRGB(165, 135, 245)
-pcStroke.Transparency = 0.3
-pcStroke.Parent = paletteContainer
-
-local paletteLabel = Instance.new("TextLabel")
-paletteLabel.Size = UDim2.new(1, -16, 0, 16)
-paletteLabel.Position = UDim2.new(0, 10, 0, 5)
-paletteLabel.BackgroundTransparency = 1
-paletteLabel.Text = "MÀU CƠ BẢN (KHÔNG XÓA) + THÊM"
-paletteLabel.TextXAlignment = Enum.TextXAlignment.Left
-paletteLabel.TextColor3 = Color3.fromRGB(255, 255, 255)
-paletteLabel.Font = Enum.Font.GothamBold
-paletteLabel.TextSize = 9
-paletteLabel.ZIndex = 5
-paletteLabel.Parent = paletteContainer
-styleReadableText(paletteLabel, 0.25)
-
-local paletteBox = Instance.new("ScrollingFrame")
-paletteBox.Size = UDim2.new(1, -12, 0, 60)
-paletteBox.Position = UDim2.new(0, 6, 0, 23)
-paletteBox.BackgroundTransparency = 1
-paletteBox.BorderSizePixel = 0
-paletteBox.ScrollBarThickness = 3
-paletteBox.CanvasSize = UDim2.new(0, 0, 0, 0)
-paletteBox.AutomaticCanvasSize = Enum.AutomaticSize.Y
-paletteBox.ZIndex = 5
-paletteBox.Parent = paletteContainer
-
-local gridLayout = Instance.new("UIGridLayout")
-gridLayout.CellSize = UDim2.new(0, 22, 0, 22)
-gridLayout.CellPadding = UDim2.new(0, 6, 0, 6)
-gridLayout.Parent = paletteBox
-
-local gridPad = Instance.new("UIPadding")
-gridPad.PaddingTop = UDim.new(0, 2)
-gridPad.PaddingLeft = UDim.new(0, 4)
-gridPad.Parent = paletteBox
-
-local function renderSavedPalette()
-	for _, child in ipairs(paletteBox:GetChildren()) do
-		if child:IsA("TextButton") then child:Destroy() end
-	end
-
-	for _, item in ipairs(lockedColors) do
-		local btn = Instance.new("TextButton")
-		btn.BackgroundColor3 = item.Color
-		btn.Text = item.Label or ""
-		btn.TextColor3 = item.DarkText and Color3.fromRGB(20, 20, 20) or Color3.fromRGB(255, 255, 255)
-		btn.Font = Enum.Font.GothamBold
-		btn.TextSize = 10
-		btn.BorderSizePixel = 0
-		btn.ZIndex = 6
-		btn.Parent = paletteBox
-
-		local c = Instance.new("UICorner")
-		c.CornerRadius = UDim.new(1, 0)
-		c.Parent = btn
-
-		btn.MouseButton1Click:Connect(function() syncPickerFromColor(item.Color) end)
-	end
-
-	for _, col in ipairs(addedColors) do
-		local btn = Instance.new("TextButton")
-		btn.BackgroundColor3 = col
-		btn.Text = ""
-		btn.BorderSizePixel = 0
-		btn.ZIndex = 6
-		btn.Parent = paletteBox
-
-		local c = Instance.new("UICorner")
-		c.CornerRadius = UDim.new(1, 0)
-		c.Parent = btn
-
-		btn.MouseButton1Click:Connect(function() syncPickerFromColor(col) end)
-	end
-end
-
-renderSavedPalette()
-
-local groupLabel = Instance.new("TextLabel")
-groupLabel.Size = UDim2.new(0, 290, 0, 16)
-groupLabel.Position = UDim2.new(0, 412, 0, 6)
-groupLabel.BackgroundTransparency = 1
-groupLabel.Text = "GÁN MÀU CHO NHÓM HIỆU ỨNG"
-groupLabel.TextXAlignment = Enum.TextXAlignment.Left
-groupLabel.TextColor3 = Color3.fromRGB(255, 255, 255)
-groupLabel.Font = Enum.Font.GothamBold
-groupLabel.TextSize = 10
-groupLabel.ZIndex = 4
-groupLabel.Parent = colorTabPage
-styleReadableText(groupLabel, 0.25)
-
-local groupButtons: { [string]: TextButton } = {}
-local groupSwatchDots: { [string]: Frame } = {}
-
-local groupConfigs = {
-	{ Key = "ParticleTrail", Short = "Particle / Trail", X = 412, Y = 24,  W = 140 },
-	{ Key = "BeamLight",     Short = "Beam / Light",     X = 558, Y = 24,  W = 144 },
-	{ Key = "PartMesh",      Short = "Part / Mesh",      X = 412, Y = 56,  W = 140 }
-}
-
-local function refreshGroupButtonsUI()
-	for _, cfg in ipairs(groupConfigs) do
-		local btn = groupButtons[cfg.Key]
-		local dot = groupSwatchDots[cfg.Key]
-		if btn and dot then
-			dot.BackgroundColor3 = groupAssignments[cfg.Key] or Color3.fromRGB(70, 62, 105)
-			btn.BackgroundColor3 = (activeGroupKey == cfg.Key) and Color3.fromRGB(122, 74, 245) or Color3.fromRGB(28, 22, 48)
-			btn.BackgroundTransparency = (activeGroupKey == cfg.Key) and 0.18 or 0.58
-		end
-	end
-end
-
-for _, cfg in ipairs(groupConfigs) do
-	local gBtn = Instance.new("TextButton")
-	gBtn.Size = UDim2.new(0, cfg.W, 0, 26)
-	gBtn.Position = UDim2.new(0, cfg.X, 0, cfg.Y)
-	gBtn.BackgroundColor3 = Color3.fromRGB(28, 22, 48)
-	gBtn.BackgroundTransparency = 0.58
-	gBtn.Text = "     " .. cfg.Short
-	gBtn.TextColor3 = Color3.fromRGB(255, 255, 255)
-	gBtn.Font = Enum.Font.GothamBold
-	gBtn.TextSize = 10
-	gBtn.TextXAlignment = Enum.TextXAlignment.Left
-	gBtn.BorderSizePixel = 0
-	gBtn.ZIndex = 4
-	gBtn.Parent = colorTabPage
-	styleReadableText(gBtn, 0.25)
-
-	local gc = Instance.new("UICorner")
-	gc.CornerRadius = UDim.new(0, 8)
-	gc.Parent = gBtn
-
-	local dot = Instance.new("Frame")
-	dot.Size = UDim2.new(0, 10, 0, 10)
-	dot.Position = UDim2.new(0, 8, 0.5, -5)
-	dot.BackgroundColor3 = Color3.fromRGB(70, 62, 105)
-	dot.BorderSizePixel = 0
-	dot.ZIndex = 5
-	dot.Parent = gBtn
-
-	local dc = Instance.new("UICorner")
-	dc.CornerRadius = UDim.new(1, 0)
-	dc.Parent = dot
-
-	groupButtons[cfg.Key] = gBtn
-	groupSwatchDots[cfg.Key] = dot
-
-	gBtn.MouseButton1Click:Connect(function()
-		activeGroupKey = cfg.Key
-		if groupAssignments[cfg.Key] then
-			syncPickerFromColor(groupAssignments[cfg.Key])
-		end
-		refreshGroupButtonsUI()
-	end)
-end
-
-refreshGroupButtonsUI()
-
-local assignGroupBtn = Instance.new("TextButton")
-assignGroupBtn.Size = UDim2.new(0, 290, 0, 30)
-assignGroupBtn.Position = UDim2.new(0, 412, 0, 90)
-assignGroupBtn.BackgroundColor3 = Color3.fromRGB(132, 68, 255)
-assignGroupBtn.BackgroundTransparency = 0.16
-assignGroupBtn.Text = "Gán màu vào nhóm đang chọn"
-assignGroupBtn.TextColor3 = Color3.fromRGB(255, 255, 255)
-assignGroupBtn.Font = Enum.Font.GothamBold
-assignGroupBtn.TextSize = 11
-assignGroupBtn.BorderSizePixel = 0
-assignGroupBtn.ZIndex = 4
-assignGroupBtn.Parent = colorTabPage
-styleReadableText(assignGroupBtn, 0.25)
-
-local assignCorner = Instance.new("UICorner")
-assignCorner.CornerRadius = UDim.new(0, 9)
-assignCorner.Parent = assignGroupBtn
-
-local verifiedContainer = Instance.new("Frame")
-verifiedContainer.Size = UDim2.new(0, 290, 0, 56)
-verifiedContainer.Position = UDim2.new(0, 412, 0, 128)
-verifiedContainer.BackgroundColor3 = Color3.fromRGB(24, 19, 44)
-verifiedContainer.BackgroundTransparency = 0.65
-verifiedContainer.BorderSizePixel = 0
-verifiedContainer.ZIndex = 4
-verifiedContainer.Parent = colorTabPage
-
-local vcCorner = Instance.new("UICorner")
-vcCorner.CornerRadius = UDim.new(0, 11)
-vcCorner.Parent = verifiedContainer
-
-local vcStroke = Instance.new("UIStroke")
-vcStroke.Thickness = 1.2
-vcStroke.Color = Color3.fromRGB(165, 135, 245)
-vcStroke.Transparency = 0.3
-vcStroke.Parent = verifiedContainer
-
-local confirmedTitle = Instance.new("TextLabel")
-confirmedTitle.Size = UDim2.new(1, -16, 0, 16)
-confirmedTitle.Position = UDim2.new(0, 10, 0, 4)
-confirmedTitle.BackgroundTransparency = 1
-confirmedTitle.Text = "MÀU ĐÃ XÁC NHẬN (BẤM ĐỂ GỠ)"
-confirmedTitle.TextXAlignment = Enum.TextXAlignment.Left
-confirmedTitle.TextColor3 = Color3.fromRGB(255, 255, 255)
-confirmedTitle.Font = Enum.Font.GothamBold
-confirmedTitle.TextSize = 9
-confirmedTitle.ZIndex = 5
-confirmedTitle.Parent = verifiedContainer
-styleReadableText(confirmedTitle, 0.25)
-
-local confirmedList = Instance.new("ScrollingFrame")
-confirmedList.Size = UDim2.new(1, -16, 0, 28)
-confirmedList.Position = UDim2.new(0, 8, 0, 23)
-confirmedList.BackgroundTransparency = 1
-confirmedList.BorderSizePixel = 0
-confirmedList.ScrollBarThickness = 2
-confirmedList.CanvasSize = UDim2.new(0, 0, 0, 0)
-confirmedList.AutomaticCanvasSize = Enum.AutomaticSize.X
-confirmedList.ScrollingDirection = Enum.ScrollingDirection.X
-confirmedList.ZIndex = 5
-confirmedList.Parent = verifiedContainer
-
-local confLayout = Instance.new("UIListLayout")
-confLayout.FillDirection = Enum.FillDirection.Horizontal
-confLayout.VerticalAlignment = Enum.VerticalAlignment.Center
-confLayout.Padding = UDim.new(0, 6)
-confLayout.Parent = confirmedList
-
-local function rebuildConfirmedListAndReapply()
-	for _, child in ipairs(confirmedList:GetChildren()) do
-		if child:IsA("TextButton") then child:Destroy() end
-	end
-
-	for idx, col in ipairs(confirmedColors) do
-		local chip = Instance.new("TextButton")
-		chip.Size = UDim2.new(0, 22, 0, 22)
-		chip.BackgroundColor3 = col
-		chip.Text = "×"
-		chip.TextColor3 = Color3.fromRGB(255, 255, 255)
-		chip.Font = Enum.Font.GothamBold
-		chip.TextSize = 11
-		chip.BorderSizePixel = 0
-		chip.ZIndex = 6
-		chip.Parent = confirmedList
-		styleReadableText(chip, 0.2)
-
-		local c = Instance.new("UICorner")
-		c.CornerRadius = UDim.new(1, 0)
-		c.Parent = chip
-
-		local chipStroke = Instance.new("UIStroke")
-		chipStroke.Thickness = 1.2
-		chipStroke.Color = Color3.fromRGB(255, 255, 255)
-		chipStroke.Transparency = 0.35
-		chipStroke.Parent = chip
-
-		chip.MouseButton1Click:Connect(function()
-			local removedColor = confirmedColors[idx]
-			table.remove(confirmedColors, idx)
-			for k, gCol in pairs(groupAssignments) do
-				if gCol == removedColor then groupAssignments[k] = nil end
-			end
-			refreshGroupButtonsUI()
-			resetAllColors()
-			if #confirmedColors == 0 then
-				isApplied = false
-				activePresetName = nil
-			end
-			rebuildConfirmedListAndReapply()
 		end)
 	end
-
-	if isApplied then applyAssignedColorsEverywhere() end
 end
 
-local function makeBtn(text: string, xPos: number, yPos: number, w: number, h: number, bg: Color3, parentObj: Instance)
-	local b = Instance.new("TextButton")
-	b.Size = UDim2.new(0, w, 0, h)
-	b.Position = UDim2.new(0, xPos, 0, yPos)
-	b.BackgroundColor3 = bg
-	b.BackgroundTransparency = 0.16
-	b.Text = text
-	b.TextColor3 = Color3.fromRGB(255, 255, 255)
-	b.Font = Enum.Font.GothamBold
-	b.TextSize = 12
-	b.BorderSizePixel = 0
-	b.ZIndex = 4
-	b.Parent = parentObj
-	styleReadableText(b, 0.25)
+local function resetColors()
+	for obj in pairs(activeLocks) do releaseLock(obj) end
+	table.clear(queue); table.clear(queuedSet)
+	for obj, d in pairs(originalProps) do
+		if obj and obj.Parent then
+			if d.Kind == "Seq" then obj.Color, obj.LightEmission = d.Color, d.LightEmission
+			elseif d.Kind == "Light" then obj.Color, obj.Brightness = d.Color, d.Brightness
+			elseif d.Kind == "HL" then obj.FillColor, obj.OutlineColor = d.Fill, d.Outline
+			elseif d.Kind == "Mesh" then obj.VertexColor = d.VertexColor
+			elseif d.Kind == "Img" then obj.ImageColor3 = d.ImageColor3
+			elseif d.Kind == "SkillPart" then obj.Color = d.Color end
+		end
+	end
+	table.clear(originalProps)
+end
 
-	local cr = Instance.new("UICorner")
-	cr.CornerRadius = UDim.new(0, 9)
-	cr.Parent = b
+local function sweepSeedTargets()
+	local n = 0
+	for _, root in ipairs({ player.Character, player:FindFirstChild("Backpack"), workspace.CurrentCamera }) do
+		if root then
+			for _, d in ipairs(root:GetDescendants()) do
+				enqueue(d); n += 1
+				if n >= 700 then return end
+			end
+		end
+	end
+	-- Quét thêm các folder VFX trong workspace nếu có cấu hình tùy chỉnh
+	for folderName in pairs(customVfxFolders) do
+		local found = workspace:FindFirstChild(folderName, true)
+		if found then
+			for _, d in ipairs(found:GetDescendants()) do
+				enqueue(d); n += 1
+				if n >= 1000 then return end
+			end
+		end
+	end
+end
+
+-- ==================== FIX LAG & PARSE CONFIG ====================
+local function tintCharacterGrey(char: Model)
+	for _, d in ipairs(char:GetDescendants()) do
+		if d:IsA("BasePart") and not lagBackup[d] then
+			lagBackup[d] = { Kind = "CharPart", Color = d.Color, Material = d.Material, CastShadow = d.CastShadow }
+			local lum = (d.Color.R * 0.299 + d.Color.G * 0.587 + d.Color.B * 0.114)
+			local g = math.clamp(lum * 0.75 + 0.18, 0.28, 0.72)
+			d.Color = Color3.new(g, g, g)
+			d.Material = Enum.Material.SmoothPlastic
+			d.CastShadow = false
+		elseif (d:IsA("Shirt") or d:IsA("Pants")) and not lagBackup[d] then
+			lagBackup[d] = { Kind = "Cloth", Color3 = d.Color3 }
+			d.Color3 = Color3.fromRGB(140, 140, 140)
+		end
+	end
+end
+
+local function applyLuaFixLag(enable: boolean)
+	state.fixLag = enable
+	if enable then
+		lagBackup.GlobalShadows = Lighting.GlobalShadows
+		lagBackup.FogEnd = Lighting.FogEnd
+		Lighting.GlobalShadows = false
+		Lighting.FogEnd = 1e6
+		local terrain = workspace:FindFirstChildOfClass("Terrain")
+		if terrain then
+			lagBackup.Decoration = terrain.Decoration
+			terrain.Decoration = (JSON_PROFILE.GrassDetailStrands == 0) and false or terrain.Decoration
+		end
+		if JSON_PROFILE.GrayCharactersOnFixLag then
+			for _, plr in ipairs(Players:GetPlayers()) do
+				if plr.Character then tintCharacterGrey(plr.Character) end
+			end
+		end
+		local budget = 0
+		for _, d in ipairs(workspace:GetDescendants()) do
+			if budget >= 700 then break end
+			if isCharacterPart(d) or isVfxInstance(d) then continue end
+			if d:IsA("BasePart") and d ~= waterPart and not lagBackup[d] then
+				lagBackup[d] = { Kind = "Part", Material = d.Material, CastShadow = d.CastShadow }
+				d.CastShadow = false
+				if d.Material ~= Enum.Material.Neon then d.Material = Enum.Material.Plastic end
+				budget += 1
+			elseif (d:IsA("Texture") or d:IsA("Decal")) and not lagBackup[d] then
+				lagBackup[d] = { Kind = "Decal", Transparency = d.Transparency }
+				d.Transparency = 1
+				budget += 1
+			end
+		end
+		if JSON_PROFILE.KeepDivePortalOnFixLag and state.applied then sweepSeedTargets() end
+	else
+		if lagBackup.GlobalShadows ~= nil then Lighting.GlobalShadows = lagBackup.GlobalShadows end
+		if lagBackup.FogEnd ~= nil then Lighting.FogEnd = lagBackup.FogEnd end
+		local terrain = workspace:FindFirstChildOfClass("Terrain")
+		if terrain and lagBackup.Decoration ~= nil then terrain.Decoration = lagBackup.Decoration end
+		for obj, data in pairs(lagBackup) do
+			if typeof(obj) == "Instance" and type(data) == "table" and obj.Parent then
+				if data.Kind == "CharPart" then
+					(obj :: BasePart).Color, (obj :: BasePart).Material, (obj :: BasePart).CastShadow = data.Color, data.Material, data.CastShadow
+				elseif data.Kind == "Cloth" then (obj :: any).Color3 = data.Color3
+				elseif data.Kind == "Part" then (obj :: BasePart).Material, (obj :: BasePart).CastShadow = data.Material, data.CastShadow
+				elseif data.Kind == "Decal" then (obj :: any).Transparency = data.Transparency end
+			end
+		end
+		table.clear(lagBackup)
+	end
+end
+
+local function applyFixLagConfigCode(rawText: string): (boolean, string)
+	local trimmed = string.match(rawText or "", "^%s*(.-)%s*$") or ""
+	if trimmed == "" then
+		return false, "Code FixLag Config đang trống"
+	end
+
+	table.clear(customVfxFolders)
+	local parsedJson = false
+	local okDecode, decoded = pcall(function() return HttpService:JSONDecode(trimmed) end)
+	if okDecode and type(decoded) == "table" then
+		parsedJson = true
+		if type(decoded.GrassDetailStrands) == "number" then
+			JSON_PROFILE.GrassDetailStrands = decoded.GrassDetailStrands
+		end
+		if type(decoded.GrayCharactersOnFixLag) == "boolean" then
+			JSON_PROFILE.GrayCharactersOnFixLag = decoded.GrayCharactersOnFixLag
+		end
+		if type(decoded.KeepDivePortalOnFixLag) == "boolean" then
+			JSON_PROFILE.KeepDivePortalOnFixLag = decoded.KeepDivePortalOnFixLag
+		end
+		if type(decoded.VfxFolders) == "table" then
+			for _, name in ipairs(decoded.VfxFolders) do
+				if type(name) == "string" and name ~= "" then
+					customVfxFolders[string.lower(name)] = true
+				end
+			end
+		end
+	else
+		-- Hỗ trợ dán dạng dòng key=value hoặc tên folder VFX
+		for line in string.gmatch(trimmed, "[^\r\n,]+") do
+			local clean = string.match(line, "^%s*(.-)%s*$") or ""
+			local k, v = string.match(clean, "^([%w_]+)%s*[:=]%s*(.+)$")
+			if k and v then
+				local kl = string.lower(k)
+				local vl = string.lower(string.match(v, "^%s*(.-)%s*$") or "")
+				if kl == "grassdetailstrands" then
+					JSON_PROFILE.GrassDetailStrands = tonumber(vl) or 0
+				elseif kl == "graycharacters" or kl == "graycharactersonfixlag" then
+					JSON_PROFILE.GrayCharactersOnFixLag = (vl == "true" or vl == "1")
+				elseif kl == "keepdiveportal" or kl == "keepdiveportalonfixlag" then
+					JSON_PROFILE.KeepDivePortalOnFixLag = (vl == "true" or vl == "1")
+				end
+			elseif clean ~= "" then
+				customVfxFolders[string.lower(clean)] = true
+			end
+		end
+	end
+
+	state.fixLagConfigRaw = trimmed
+	if state.fixLag then
+		applyLuaFixLag(false)
+		applyLuaFixLag(true)
+	end
+	if state.applied then
+		sweepSeedTargets()
+	end
+	return true, parsedJson and "Đã áp dụng JSON FixLag Config" or "Đã áp dụng Config (dạng dòng/folder)"
+end
+
+-- ==================== AUTO RACE V3 / V4 ====================
+local function triggerRaceSkill(tier: string)
+	local remotes = ReplicatedStorage:FindFirstChild("Remotes")
+	local comm = remotes and remotes:FindFirstChild("CommE")
+	if comm and comm:IsA("RemoteEvent") then
+		pcall(function()
+			if tier == "V3" then comm:FireServer("ActivateAbility")
+			elseif tier == "V4" then comm:FireServer("Awakening", "Check") end
+		end)
+	end
+end
+
+task.spawn(function()
+	while playerGui.Parent do
+		if state.autoV3 then triggerRaceSkill("V3") end
+		if state.autoV4 then triggerRaceSkill("V4") end
+		task.wait(CONFIG.RaceInterval)
+	end
+end)
+
+-- ==================== UI 4 TAB + SLIDER PC/MOBILE ====================
+local screenGui = Instance.new("ScreenGui")
+screenGui.Name, screenGui.ResetOnSpawn, screenGui.IgnoreGuiInset, screenGui.DisplayOrder = GUI_NAME, false, true, 999
+screenGui.Parent = playerGui
+
+local mainFrame = Instance.new("Frame", screenGui)
+mainFrame.Size, mainFrame.Position, mainFrame.BackgroundTransparency, mainFrame.ClipsDescendants, mainFrame.Active =
+	UDim2.fromOffset(720,356), UDim2.new(0.5,-360,0.5,-178), 1, true, true
+Instance.new("UICorner", mainFrame).CornerRadius = UDim.new(0, 18)
+
+local bgImg = Instance.new("ImageLabel", mainFrame)
+bgImg.Size, bgImg.BackgroundTransparency, bgImg.Image, bgImg.ScaleType, bgImg.ZIndex =
+	UDim2.fromScale(1,1), 0, MENU_BG_IMAGE_ID, Enum.ScaleType.Crop, 1
+Instance.new("UICorner", bgImg).CornerRadius = UDim.new(0, 18)
+
+local overlay = Instance.new("Frame", mainFrame)
+overlay.Size, overlay.BackgroundColor3, overlay.BackgroundTransparency, overlay.ZIndex =
+	UDim2.fromScale(1,1), Color3.fromRGB(14,12,26), 0.85, 2
+Instance.new("UICorner", overlay).CornerRadius = UDim.new(0, 18)
+
+local mainStroke = Instance.new("UIStroke", mainFrame); mainStroke.Thickness = 2.8
+local rgbGrad = Instance.new("UIGradient", mainStroke)
+rgbGrad.Color = ColorSequence.new({
+	ColorSequenceKeypoint.new(0.00, Color3.fromRGB(255,65,155)),
+	ColorSequenceKeypoint.new(0.50, Color3.fromRGB(65,195,255)),
+	ColorSequenceKeypoint.new(1.00, Color3.fromRGB(255,235,30)),
+})
+
+local header = Instance.new("Frame", mainFrame)
+header.Size, header.Position, header.BackgroundColor3, header.BackgroundTransparency, header.ZIndex =
+	UDim2.new(1,-24,0,42), UDim2.fromOffset(12,10), Color3.fromRGB(26,20,46), 0.65, 4
+Instance.new("UICorner", header).CornerRadius = UDim.new(0, 12)
+
+local title = Instance.new("TextLabel", header)
+title.Size, title.Position, title.BackgroundTransparency, title.Text, title.TextXAlignment =
+	UDim2.new(0,220,1,0), UDim2.fromOffset(14,0), 1, GUI_NAME, Enum.TextXAlignment.Left
+title.TextColor3, title.Font, title.TextSize, title.ZIndex = Color3.new(1,1,1), Enum.Font.GothamBold, 12, 5
+
+local pages, tabBtns = {}, {}
+local tabDefs = {
+	{ Key = "Color",    Text = "Chọn màu", X = 238, W = 88 },
+	{ Key = "Template", Text = "Mẫu",      X = 332, W = 68 },
+	{ Key = "Movement", Text = "Movement", X = 406, W = 94 },
+	{ Key = "Misc",     Text = "Misc",     X = 506, W = 72 },
+}
+
+local function switchTab(key: string)
+	for k, p in pairs(pages) do p.Visible = (k == key) end
+	for k, b in pairs(tabBtns) do b.BackgroundTransparency = (k == key) and 0.12 or 0.52 end
+end
+
+for _, t in ipairs(tabDefs) do
+	local b = Instance.new("TextButton", header)
+	b.Size, b.Position, b.BackgroundColor3 = UDim2.fromOffset(t.W,26), UDim2.new(0,t.X,0.5,-13), Color3.fromRGB(122,74,245)
+	b.Text, b.TextColor3, b.Font, b.TextSize, b.ZIndex = t.Text, Color3.new(1,1,1), Enum.Font.GothamBold, 10.5, 5
+	Instance.new("UICorner", b).CornerRadius = UDim.new(0, 8)
+	tabBtns[t.Key] = b
+	local p = Instance.new("ScrollingFrame", mainFrame)
+	p.Size, p.Position, p.BackgroundTransparency, p.Visible, p.ZIndex = UDim2.new(1,0,1,-56), UDim2.fromOffset(0,56), 1, (t.Key == "Color"), 3
+	p.ScrollBarThickness, p.CanvasSize = 4, UDim2.fromOffset(0, 420)
+	pages[t.Key] = p
+	b.MouseButton1Click:Connect(function() switchTab(t.Key) end)
+end
+switchTab("Color")
+
+local wheelSize = 132
+local wheel = Instance.new("Frame", pages.Color)
+wheel.Size, wheel.Position, wheel.BackgroundColor3, wheel.ZIndex = UDim2.fromOffset(wheelSize,wheelSize), UDim2.fromOffset(18,10), Color3.new(1,1,1), 4
+Instance.new("UICorner", wheel).CornerRadius = UDim.new(1, 0)
+local wheelGrad = Instance.new("UIGradient", wheel)
+wheelGrad.Color = ColorSequence.new({
+	ColorSequenceKeypoint.new(0.00, Color3.fromHSV(0,1,1)), ColorSequenceKeypoint.new(0.25, Color3.fromHSV(0.25,1,1)),
+	ColorSequenceKeypoint.new(0.50, Color3.fromHSV(0.5,1,1)),  ColorSequenceKeypoint.new(0.75, Color3.fromHSV(0.75,1,1)),
+	ColorSequenceKeypoint.new(1.00, Color3.fromHSV(1,1,1)),
+})
+local pickerDot = Instance.new("Frame", wheel)
+pickerDot.Size, pickerDot.Position, pickerDot.AnchorPoint, pickerDot.BackgroundColor3, pickerDot.ZIndex =
+	UDim2.fromOffset(16,16), UDim2.fromScale(0.5,0.5), Vector2.new(0.5,0.5), state.selected, 6
+Instance.new("UICorner", pickerDot).CornerRadius = UDim.new(1, 0)
+
+local swatch = Instance.new("Frame", pages.Color)
+swatch.Size, swatch.Position, swatch.BackgroundColor3, swatch.ZIndex = UDim2.fromOffset(36,36), UDim2.fromOffset(166,10), state.selected, 4
+Instance.new("UICorner", swatch).CornerRadius = UDim.new(0, 8)
+
+local function syncColorUI()
+	state.selected = Color3.fromHSV(state.hue, state.sat, state.val)
+	swatch.BackgroundColor3, pickerDot.BackgroundColor3 = state.selected, state.selected
+	local a = (state.hue * math.pi * 2) - math.pi
+	local r = math.clamp(state.sat, 0.15, 1) * (wheelSize / 2)
+	pickerDot.Position = UDim2.fromOffset(wheelSize/2 + math.cos(a)*r, wheelSize/2 + math.sin(a)*r)
+end
+
+local pickingWheel = false
+wheel.InputBegan:Connect(function(i)
+	if i.UserInputType == Enum.UserInputType.MouseButton1 or i.UserInputType == Enum.UserInputType.Touch then
+		pickingWheel = true
+		local rad = wheel.AbsoluteSize.X / 2
+		local d = Vector2.new(i.Position.X, i.Position.Y) - (wheel.AbsolutePosition + Vector2.new(rad, rad))
+		state.sat = math.clamp(math.min(d.Magnitude, rad) / rad, 0.15, 1)
+		state.hue = ((math.atan2(d.Y, d.X) + math.pi) / (math.pi * 2)) % 1
+		syncColorUI()
+	end
+end)
+trackConn(UserInputService.InputEnded:Connect(function(i)
+	if i.UserInputType == Enum.UserInputType.MouseButton1 or i.UserInputType == Enum.UserInputType.Touch then pickingWheel = false end
+end))
+
+local paletteFrame = Instance.new("Frame", pages.Color)
+paletteFrame.Size, paletteFrame.Position, paletteFrame.BackgroundColor3, paletteFrame.BackgroundTransparency, paletteFrame.ZIndex =
+	UDim2.fromOffset(230,94), UDim2.fromOffset(214,10), Color3.fromRGB(24,19,44), 0.65, 4
+Instance.new("UICorner", paletteFrame).CornerRadius = UDim.new(0, 12)
+local gp = Instance.new("UIGridLayout", paletteFrame); gp.CellSize, gp.CellPadding = UDim2.fromOffset(26,26), UDim2.fromOffset(7,7)
+local pp = Instance.new("UIPadding", paletteFrame); pp.PaddingTop, pp.PaddingLeft = UDim.new(0,8), UDim.new(0,8)
+
+local function renderPalette()
+	for _, c in ipairs(paletteFrame:GetChildren()) do if c:IsA("TextButton") then c:Destroy() end end
+	for _, item in ipairs(lockedColors) do
+		local d = Instance.new("TextButton", paletteFrame)
+		d.BackgroundColor3, d.Text, d.ZIndex = item.Color, item.Label or "", 5
+		d.TextColor3 = item.DarkText and Color3.fromRGB(20,20,20) or Color3.new(1,1,1)
+		d.Font, d.TextSize = Enum.Font.GothamBold, 10
+		Instance.new("UICorner", d).CornerRadius = UDim.new(1, 0)
+		d.MouseButton1Click:Connect(function() state.hue, state.sat, state.val = item.Color:ToHSV(); syncColorUI() end)
+	end
+	for _, col in ipairs(addedColors) do
+		local d = Instance.new("TextButton", paletteFrame)
+		d.BackgroundColor3, d.Text, d.ZIndex = col, "", 5
+		Instance.new("UICorner", d).CornerRadius = UDim.new(1, 0)
+		d.MouseButton1Click:Connect(function() state.hue, state.sat, state.val = col:ToHSV(); syncColorUI() end)
+	end
+end
+renderPalette()
+
+local statusLbl = Instance.new("TextLabel", pages.Color)
+statusLbl.Size, statusLbl.Position, statusLbl.BackgroundTransparency, statusLbl.TextXAlignment =
+	UDim2.new(1,-36,0,24), UDim2.fromOffset(18,162), 1, Enum.TextXAlignment.Left
+statusLbl.TextColor3, statusLbl.Font, statusLbl.TextSize, statusLbl.ZIndex, statusLbl.Text =
+	Color3.new(1,1,1), Enum.Font.GothamBold, 12, 4, "Sẵn sàng - Có FixLag Config + 2-pass VFX"
+
+local function makeAction(text, x, w, bg)
+	local b = Instance.new("TextButton", pages.Color)
+	b.Size, b.Position, b.BackgroundColor3 = UDim2.fromOffset(w,44), UDim2.fromOffset(x,240), bg
+	b.Text, b.TextColor3, b.Font, b.TextSize, b.ZIndex = text, Color3.new(1,1,1), Enum.Font.GothamBold, 12, 4
+	Instance.new("UICorner", b).CornerRadius = UDim.new(0, 9)
 	return b
 end
 
-local addBtn = makeBtn("+ Thêm màu (0)", 18, 240, 178, 44, Color3.fromRGB(78, 92, 245), colorTabPage)
-local confirmBtn = makeBtn("Xác nhận đổi", 206, 240, 178, 44, Color3.fromRGB(38, 175, 108), colorTabPage)
-local clearChangedBtn = makeBtn("Xóa màu đổi", 412, 240, 138, 44, Color3.fromRGB(224, 118, 34), colorTabPage)
-local clearAllBtn = makeBtn("Xóa tất cả", 564, 240, 138, 44, Color3.fromRGB(214, 58, 86), colorTabPage)
+local assignBtn = makeAction("Gán nhóm", 18, 118, Color3.fromRGB(132,68,255))
+local addBtn = makeAction("+ Thêm màu", 144, 118, Color3.fromRGB(78,92,245))
+local confirmBtn = makeAction("Xác nhận đổi", 270, 156, Color3.fromRGB(38,175,108))
+local clearBtn = makeAction("Xóa màu đổi", 434, 132, Color3.fromRGB(224,118,34))
+local clearAllBtn = makeAction("Xóa tất cả", 574, 128, Color3.fromRGB(214,58,86))
 
-assignGroupBtn.MouseButton1Click:Connect(function()
-	groupAssignments[activeGroupKey] = selectedColor
-	refreshGroupButtonsUI()
-end)
+assignBtn.MouseButton1Click:Connect(function() groupAssignments[state.activeGroup] = state.selected; statusLbl.Text = "Đã gán " .. state.activeGroup end)
+addBtn.MouseButton1Click:Connect(function() table.insert(addedColors, state.selected); renderPalette() end)
+confirmBtn.MouseButton1Click:Connect(function() state.applied = true; table.insert(confirmedColors, state.selected); resetColors(); sweepSeedTargets(); statusLbl.Text = "Đã bật đổi màu VFX" end)
+clearBtn.MouseButton1Click:Connect(function() state.applied = false; table.clear(confirmedColors); resetColors(); statusLbl.Text = "Đã tắt đổi màu" end)
+clearAllBtn.MouseButton1Click:Connect(function() state.applied = false; table.clear(addedColors); table.clear(confirmedColors); renderPalette(); resetColors(); statusLbl.Text = "Đã xóa tất cả" end)
 
-addBtn.MouseButton1Click:Connect(function()
-	table.insert(addedColors, selectedColor)
-	addBtn.Text = "+ Thêm màu (" .. #addedColors .. ")"
-	renderSavedPalette()
-end)
-
-confirmBtn.MouseButton1Click:Connect(function()
-	isApplied = true
-	table.insert(confirmedColors, selectedColor)
-	resetAllColors()
-	rebuildConfirmedListAndReapply()
-end)
-
-local function clearAppliedState()
-	isApplied = false
-	activePresetName = nil
-	table.clear(confirmedColors)
-	groupAssignments.ParticleTrail = nil
-	groupAssignments.BeamLight = nil
-	groupAssignments.PartMesh = nil
-	refreshGroupButtonsUI()
-	resetAllColors()
-	rebuildConfirmedListAndReapply()
-end
-
-clearChangedBtn.MouseButton1Click:Connect(clearAppliedState)
-
-clearAllBtn.MouseButton1Click:Connect(function()
-	table.clear(addedColors)
-	addBtn.Text = "+ Thêm màu (0)"
-	renderSavedPalette()
-	clearAppliedState()
-end)
-
--- ==================== TAB 2: MẪU MÀU GỢI Ý ====================
-local tplTitle = Instance.new("TextLabel")
-tplTitle.Size = UDim2.new(1, -36, 0, 22)
-tplTitle.Position = UDim2.new(0, 18, 0, 6)
-tplTitle.BackgroundTransparency = 1
-tplTitle.Text = "MẪU MÀU GỢI Ý (BẤM ĐỂ ÁP DỤNG NGAY - PHÍM RIGHTSHIFT ẨN/HIỆN)"
-tplTitle.TextXAlignment = Enum.TextXAlignment.Left
-tplTitle.TextColor3 = Color3.fromRGB(255, 255, 255)
-tplTitle.Font = Enum.Font.GothamBold
-tplTitle.TextSize = 11
-tplTitle.ZIndex = 4
-tplTitle.Parent = templateTabPage
-styleReadableText(tplTitle, 0.25)
-
-local tplGridFrame = Instance.new("Frame")
-tplGridFrame.Size = UDim2.new(1, -36, 0, 212)
-tplGridFrame.Position = UDim2.new(0, 18, 0, 32)
-tplGridFrame.BackgroundTransparency = 1
-tplGridFrame.BorderSizePixel = 0
-tplGridFrame.ZIndex = 4
-tplGridFrame.Parent = templateTabPage
-
-local tplLayout = Instance.new("UIGridLayout")
-tplLayout.CellSize = UDim2.new(0.49, 0, 0, 96)
-tplLayout.CellPadding = UDim2.new(0.02, 0, 0, 12)
-tplLayout.Parent = tplGridFrame
-
-local presetCards: { { Name: string, Card: TextButton, Stroke: UIStroke, Tag: TextLabel, Accent: Color3 } } = {}
-
-local function refreshPresetCardsUI()
-	for _, item in ipairs(presetCards) do
-		local isSelected = (isApplied and activePresetName == item.Name)
-		item.Card.BackgroundTransparency = isSelected and 0.34 or 0.56
-		item.Stroke.Thickness = isSelected and 2.6 or 1.5
-		item.Tag.Text = isSelected and "Đang dùng" or "Áp dụng"
-	end
-end
-
-local function applyPreset(preset)
-	activePresetName = preset.Name
-	groupAssignments.ParticleTrail = preset.ParticleTrail
-	groupAssignments.BeamLight = preset.BeamLight
-	groupAssignments.PartMesh = preset.PartMesh
-	activeGroupKey = "ParticleTrail"
-	syncPickerFromColor(preset.ParticleTrail)
-	refreshGroupButtonsUI()
-
-	table.clear(confirmedColors)
-	table.insert(confirmedColors, preset.ParticleTrail)
-	table.insert(confirmedColors, preset.BeamLight)
-	table.insert(confirmedColors, preset.PartMesh)
-
-	isApplied = true
-	refreshPresetCardsUI()
-	resetAllColors()
-	rebuildConfirmedListAndReapply()
-end
-
+local tplGrid = Instance.new("Frame", pages.Template)
+tplGrid.Size, tplGrid.Position, tplGrid.BackgroundTransparency, tplGrid.ZIndex = UDim2.new(1,-36,0,220), UDim2.fromOffset(18,18), 1, 4
+local tl = Instance.new("UIGridLayout", tplGrid); tl.CellSize, tl.CellPadding = UDim2.new(0.49,0,0,64), UDim2.new(0.02,0,0,10)
 for _, preset in ipairs(colorPresets) do
-	local card = Instance.new("TextButton")
-	card.BackgroundColor3 = Color3.fromRGB(22, 18, 40)
-	card.BackgroundTransparency = 0.56
-	card.Text = ""
-	card.BorderSizePixel = 0
-	card.AutoButtonColor = true
-	card.ZIndex = 4
-	card.Parent = tplGridFrame
-
-	local cardCorner = Instance.new("UICorner")
-	cardCorner.CornerRadius = UDim.new(0, 12)
-	cardCorner.Parent = card
-
-	local cardStroke = Instance.new("UIStroke")
-	cardStroke.Thickness = 1.5
-	cardStroke.Color = preset.Accent
-	cardStroke.Transparency = 0.2
-	cardStroke.Parent = card
-
-	local nameLbl = Instance.new("TextLabel")
-	nameLbl.Size = UDim2.new(1, -24, 0, 20)
-	nameLbl.Position = UDim2.new(0, 12, 0, 8)
-	nameLbl.BackgroundTransparency = 1
-	nameLbl.Text = preset.Name
-	nameLbl.TextXAlignment = Enum.TextXAlignment.Left
-	nameLbl.TextColor3 = Color3.fromRGB(255, 255, 255)
-	nameLbl.Font = Enum.Font.GothamBold
-	nameLbl.TextSize = 12.5
-	nameLbl.ZIndex = 5
-	nameLbl.Parent = card
-	styleReadableText(nameLbl, 0.2)
-
-	local descLbl = Instance.new("TextLabel")
-	descLbl.Size = UDim2.new(1, -24, 0, 18)
-	descLbl.Position = UDim2.new(0, 12, 0, 28)
-	descLbl.BackgroundTransparency = 1
-	descLbl.Text = preset.Desc
-	descLbl.TextXAlignment = Enum.TextXAlignment.Left
-	descLbl.TextColor3 = Color3.fromRGB(235, 230, 255)
-	descLbl.Font = Enum.Font.Gotham
-	descLbl.TextSize = 10
-	descLbl.ZIndex = 5
-	descLbl.Parent = card
-	styleReadableText(descLbl, 0.3)
-
-	local dotSpecs = {
-		{ Col = preset.ParticleTrail, Hint = "VFX" },
-		{ Col = preset.BeamLight,     Hint = "Beam" },
-		{ Col = preset.PartMesh,      Hint = "Part" }
-	}
-	for i, spec in ipairs(dotSpecs) do
-		local xOff = 12 + (i - 1) * 62
-		local dot = Instance.new("Frame")
-		dot.Size = UDim2.new(0, 18, 0, 18)
-		dot.Position = UDim2.new(0, xOff, 0, 62)
-		dot.BackgroundColor3 = spec.Col
-		dot.BorderSizePixel = 0
-		dot.ZIndex = 5
-		dot.Parent = card
-
-		local dc = Instance.new("UICorner")
-		dc.CornerRadius = UDim.new(1, 0)
-		dc.Parent = dot
-
-		local ds = Instance.new("UIStroke")
-		ds.Thickness = 1.2
-		ds.Color = Color3.fromRGB(255, 255, 255)
-		ds.Transparency = 0.35
-		ds.Parent = dot
-
-		local hintLbl = Instance.new("TextLabel")
-		hintLbl.Size = UDim2.new(0, 42, 0, 18)
-		hintLbl.Position = UDim2.new(0, xOff + 21, 0, 62)
-		hintLbl.BackgroundTransparency = 1
-		hintLbl.Text = spec.Hint
-		hintLbl.TextXAlignment = Enum.TextXAlignment.Left
-		hintLbl.TextColor3 = Color3.fromRGB(240, 236, 255)
-		hintLbl.Font = Enum.Font.GothamBold
-		hintLbl.TextSize = 9.5
-		hintLbl.ZIndex = 5
-		hintLbl.Parent = card
-		styleReadableText(hintLbl, 0.3)
-	end
-
-	local applyTag = Instance.new("TextLabel")
-	applyTag.Size = UDim2.new(0, 88, 0, 24)
-	applyTag.Position = UDim2.new(1, -100, 1, -34)
-	applyTag.BackgroundColor3 = preset.Accent
-	applyTag.BackgroundTransparency = 0.16
-	applyTag.Text = "Áp dụng"
-	applyTag.TextColor3 = Color3.fromRGB(255, 255, 255)
-	applyTag.Font = Enum.Font.GothamBold
-	applyTag.TextSize = 10.5
-	applyTag.ZIndex = 5
-	applyTag.Parent = card
-	styleReadableText(applyTag, 0.25)
-
-	local atCorner = Instance.new("UICorner")
-	atCorner.CornerRadius = UDim.new(0, 7)
-	atCorner.Parent = applyTag
-
-	table.insert(presetCards, {
-		Name = preset.Name,
-		Card = card,
-		Stroke = cardStroke,
-		Tag = applyTag,
-		Accent = preset.Accent
-	})
-
+	local card = Instance.new("TextButton", tplGrid)
+	card.BackgroundColor3, card.BackgroundTransparency = Color3.fromRGB(22,18,40), 0.52
+	card.Text, card.TextColor3, card.Font, card.TextSize, card.ZIndex =
+		preset.Name .. " • " .. preset.Desc, Color3.new(1,1,1), Enum.Font.GothamBold, 11.5, 5
+	Instance.new("UICorner", card).CornerRadius = UDim.new(0, 12)
+	Instance.new("UIStroke", card).Color = preset.Accent
 	card.MouseButton1Click:Connect(function()
-		applyPreset(preset)
+		groupAssignments.ParticleTrail, groupAssignments.BeamLight, groupAssignments.PartMesh = preset.Particle, preset.Beam, preset.Part
+		state.hue, state.sat, state.val = preset.Particle:ToHSV(); syncColorUI()
+		state.applied = true; resetColors(); sweepSeedTargets()
+		statusLbl.Text = "Đang dùng: " .. preset.Name
 	end)
 end
 
-local resetTplBtn = makeBtn("Xóa màu đang áp dụng (về gốc)", 18, 252, 260, 34, Color3.fromRGB(214, 58, 86), templateTabPage)
-resetTplBtn.MouseButton1Click:Connect(function()
-	clearAppliedState()
-	refreshPresetCardsUI()
-end)
+local activeSliderDrag: ((number) -> ())? = nil
 
--- ==================== TỰ ĐỘNG BẮT VFX MỚI (WORKSPACE + CAMERA) ====================
-local function colorizeWithRetry(obj: Instance)
-	if not isApplied then return end
-	colorizeTree(obj)
-	task.delay(0.08, function()
-		if isApplied and obj and obj.Parent then
-			colorizeTree(obj)
-		end
-	end)
-end
-
-workspace.DescendantAdded:Connect(function(desc)
-	if not isApplied then return end
-	if getGroupKeyForObject(desc) then
-		colorizeWithRetry(desc)
-		local root = desc:FindFirstAncestorOfClass("Tool")
-			or desc:FindFirstAncestorOfClass("Model")
-			or desc:FindFirstAncestorOfClass("Folder")
-			or desc.Parent
-		if root and root ~= workspace and not isAnyCharacterOrNpc(root) and not isMapOrEnvironmentPart(root) then
-			watchEffectRoot(root)
-		end
+local function makeSliderBox(parent, y, labelText, minVal, maxVal, initVal, onChanged)
+	local box = Instance.new("Frame", parent)
+	box.Size, box.Position, box.BackgroundColor3, box.BackgroundTransparency, box.Visible, box.ZIndex =
+		UDim2.new(1,-36,0,46), UDim2.fromOffset(18,y), Color3.fromRGB(18,14,34), 0.35, false, 5
+	Instance.new("UICorner", box).CornerRadius = UDim.new(0, 10)
+	local lbl = Instance.new("TextLabel", box)
+	lbl.Size, lbl.Position, lbl.BackgroundTransparency, lbl.TextXAlignment =
+		UDim2.new(1,-20,0,18), UDim2.fromOffset(10,4), 1, Enum.TextXAlignment.Left
+	lbl.TextColor3, lbl.Font, lbl.TextSize, lbl.ZIndex = Color3.new(1,1,1), Enum.Font.GothamBold, 11.5, 6
+	lbl.Text = string.format("%s: %d", labelText, math.floor(initVal))
+	local track = Instance.new("Frame", box)
+	track.Size, track.Position, track.BackgroundColor3, track.ZIndex =
+		UDim2.new(1,-20,0,8), UDim2.fromOffset(10,28), Color3.fromRGB(58,48,92), 6
+	Instance.new("UICorner", track).CornerRadius = UDim.new(1, 0)
+	local fill = Instance.new("Frame", track)
+	fill.Size, fill.BackgroundColor3, fill.ZIndex = UDim2.fromScale(0,1), Color3.fromRGB(122,74,245), 7
+	Instance.new("UICorner", fill).CornerRadius = UDim.new(1, 0)
+	local knob = Instance.new("Frame", track)
+	knob.Size, knob.AnchorPoint, knob.BackgroundColor3, knob.ZIndex =
+		UDim2.fromOffset(18,18), Vector2.new(0.5,0.5), Color3.new(1,1,1), 8
+	Instance.new("UICorner", knob).CornerRadius = UDim.new(1, 0)
+	local function setFromX(absX: number)
+		local alpha = math.clamp((absX - track.AbsolutePosition.X) / math.max(track.AbsoluteSize.X, 1), 0, 1)
+		local val = math.floor(minVal + alpha * (maxVal - minVal) + 0.5)
+		fill.Size = UDim2.fromScale(alpha, 1)
+		knob.Position = UDim2.new(alpha, 0, 0.5, 0)
+		lbl.Text = string.format("%s: %d", labelText, val)
+		onChanged(val)
 	end
-end)
-
-if workspace.CurrentCamera then
-	workspace.CurrentCamera.DescendantAdded:Connect(function(desc)
-		if not isApplied then return end
-		if getGroupKeyForObject(desc) then
-			colorizeWithRetry(desc)
+	setFromX(track.AbsolutePosition.X + ((initVal - minVal) / (maxVal - minVal)) * 200)
+	local hit = Instance.new("TextButton", box)
+	hit.Size, hit.Position, hit.BackgroundTransparency, hit.Text, hit.ZIndex =
+		UDim2.new(1,-12,0,34), UDim2.fromOffset(6,12), 1, "", 9
+	hit.InputBegan:Connect(function(inp)
+		if inp.UserInputType == Enum.UserInputType.MouseButton1 or inp.UserInputType == Enum.UserInputType.Touch then
+			activeSliderDrag = setFromX; setFromX(inp.Position.X)
 		end
 	end)
+	return box
 end
+
+local function makeToggle(parent, y, titleText, callback)
+	local btn = Instance.new("TextButton", parent)
+	btn.Size, btn.Position, btn.BackgroundColor3, btn.BackgroundTransparency =
+		UDim2.new(1,-36,0,46), UDim2.fromOffset(18,y), Color3.fromRGB(26,20,46), 0.35
+	btn.Text, btn.TextColor3, btn.Font, btn.TextSize, btn.ZIndex = titleText .. ": OFF", Color3.new(1,1,1), Enum.Font.GothamBold, 13, 5
+	Instance.new("UICorner", btn).CornerRadius = UDim.new(0, 10)
+	local enabled = false
+	btn.MouseButton1Click:Connect(function()
+		enabled = not enabled
+		btn.Text = titleText .. ": " .. (enabled and "ON" or "OFF")
+		btn.BackgroundColor3 = enabled and Color3.fromRGB(38,175,108) or Color3.fromRGB(26,20,46)
+		callback(enabled)
+	end)
+	return btn
+end
+
+local speedSliderBox = makeSliderBox(pages.Movement, 68, "Tốc độ chạy (WalkSpeed)", CONFIG.MinSpeed, CONFIG.MaxSpeed, state.speedValue, function(v)
+	state.speedValue = v; if state.speedBoost then applyMovementStats() end
+end)
+local jumpSliderBox = makeSliderBox(pages.Movement, 180, "Độ cao nhảy (JumpPower/Height)", CONFIG.MinJump, CONFIG.MaxJump, state.jumpValue, function(v)
+	state.jumpValue = v; if state.highJump then applyMovementStats() end
+end)
+
+local speedBtn, jumpBtn, waterBtn
+local function layoutMovementTab()
+	local y = 14
+	speedBtn.Position = UDim2.fromOffset(18, y); y += 52
+	speedSliderBox.Visible = state.speedBoost
+	if state.speedBoost then speedSliderBox.Position = UDim2.fromOffset(18, y); y += 54 end
+	jumpBtn.Position = UDim2.fromOffset(18, y); y += 52
+	jumpSliderBox.Visible = state.highJump
+	if state.highJump then jumpSliderBox.Position = UDim2.fromOffset(18, y); y += 54 end
+	waterBtn.Position = UDim2.fromOffset(18, y)
+end
+
+speedBtn = makeToggle(pages.Movement, 14, "Speed Boost (Chạy nhanh)", function(v) state.speedBoost = v; applyMovementStats(); layoutMovementTab() end)
+jumpBtn = makeToggle(pages.Movement, 120, "High Jump (Nhảy cao)", function(v) state.highJump = v; applyMovementStats(); layoutMovementTab() end)
+waterBtn = makeToggle(pages.Movement, 226, "Walk on Water (Đi trên nước)", function(v) state.walkOnWater = v; waterPart.CanCollide = v end)
+layoutMovementTab()
+
+-- Tab 4: Misc + FixLag Config
+makeToggle(pages.Misc, 14, "Auto Race V3 (Tự động bật tộc V3)", function(v) state.autoV3 = v end)
+makeToggle(pages.Misc, 68, "Auto Race V4 (Tự động bật tộc V4)", function(v) state.autoV4 = v end)
+makeToggle(pages.Misc, 122, "Fix Lag (Nhân vật xám + Giữ màu VFX)", function(v)
+	applyLuaFixLag(v); statusLbl.Text = v and "Đã bật Fix Lag (Xám + Giữ VFX)" or "Đã tắt Fix Lag"
+end)
+
+local cfgBox = Instance.new("Frame", pages.Misc)
+cfgBox.Size, cfgBox.Position, cfgBox.BackgroundColor3, cfgBox.BackgroundTransparency, cfgBox.ZIndex =
+	UDim2.new(1,-36,0,152), UDim2.fromOffset(18,178), Color3.fromRGB(18,14,34), 0.35, 5
+Instance.new("UICorner", cfgBox).CornerRadius = UDim.new(0, 12)
+Instance.new("UIStroke", cfgBox).Color = Color3.fromRGB(122,74,245)
+
+local cfgTitle = Instance.new("TextLabel", cfgBox)
+cfgTitle.Size, cfgTitle.Position, cfgTitle.BackgroundTransparency, cfgTitle.TextXAlignment =
+	UDim2.new(1,-20,0,22), UDim2.fromOffset(10,6), 1, Enum.TextXAlignment.Left
+cfgTitle.TextColor3, cfgTitle.Font, cfgTitle.TextSize, cfgTitle.ZIndex = Color3.new(1,1,1), Enum.Font.GothamBold, 12, 6
+cfgTitle.Text = "FixLag Config (nhập JSON / key=value / tên folder VFX)"
+
+local cfgInput = Instance.new("TextBox", cfgBox)
+cfgInput.Size, cfgInput.Position, cfgInput.BackgroundColor3, cfgInput.BackgroundTransparency =
+	UDim2.new(1,-20,0,66), UDim2.fromOffset(10,32), Color3.fromRGB(10,8,20), 0.2
+cfgInput.Text, cfgInput.PlaceholderText, cfgInput.ClearTextOnFocus =
+	DEFAULT_CONFIG_TEXT, "Dán code FixLag Config vào đây...", false
+cfgInput.TextColor3, cfgInput.PlaceholderColor3, cfgInput.Font, cfgInput.TextSize =
+	Color3.fromRGB(235,240,255), Color3.fromRGB(140,145,175), Enum.Font.Code, 11
+cfgInput.TextXAlignment, cfgInput.TextYAlignment, cfgInput.TextWrapped, cfgInput.MultiLine, cfgInput.ZIndex =
+	Enum.TextXAlignment.Left, Enum.TextYAlignment.Top, true, true, 6
+Instance.new("UICorner", cfgInput).CornerRadius = UDim.new(0, 8)
+
+local applyCfgBtn = Instance.new("TextButton", cfgBox)
+applyCfgBtn.Size, applyCfgBtn.Position, applyCfgBtn.BackgroundColor3 =
+	UDim2.fromOffset(140,36), UDim2.fromOffset(10,106), Color3.fromRGB(38,175,108)
+applyCfgBtn.Text, applyCfgBtn.TextColor3, applyCfgBtn.Font, applyCfgBtn.TextSize, applyCfgBtn.ZIndex =
+	"Áp dụng", Color3.new(1,1,1), Enum.Font.GothamBold, 12.5, 6
+Instance.new("UICorner", applyCfgBtn).CornerRadius = UDim.new(0, 8)
+
+local resetCfgBtn = Instance.new("TextButton", cfgBox)
+resetCfgBtn.Size, resetCfgBtn.Position, resetCfgBtn.BackgroundColor3 =
+	UDim2.fromOffset(132,36), UDim2.fromOffset(158,106), Color3.fromRGB(78,92,245)
+resetCfgBtn.Text, resetCfgBtn.TextColor3, resetCfgBtn.Font, resetCfgBtn.TextSize, resetCfgBtn.ZIndex =
+	"Mặc định", Color3.new(1,1,1), Enum.Font.GothamBold, 12, 6
+Instance.new("UICorner", resetCfgBtn).CornerRadius = UDim.new(0, 8)
+
+local cfgStatus = Instance.new("TextLabel", cfgBox)
+cfgStatus.Size, cfgStatus.Position, cfgStatus.BackgroundTransparency, cfgStatus.TextXAlignment =
+	UDim2.new(1,-306,0,36), UDim2.fromOffset(298,106), 1, Enum.TextXAlignment.Left
+cfgStatus.TextColor3, cfgStatus.Font, cfgStatus.TextSize, cfgStatus.ZIndex, cfgStatus.TextWrapped =
+	Color3.fromRGB(190,255,215), Enum.Font.GothamBold, 11, 6, true
+cfgStatus.Text = "Chưa áp dụng tùy chỉnh mới"
+
+applyCfgBtn.MouseButton1Click:Connect(function()
+	local ok, msg = applyFixLagConfigCode(cfgInput.Text)
+	cfgStatus.TextColor3 = ok and Color3.fromRGB(130,255,175) or Color3.fromRGB(255,125,125)
+	cfgStatus.Text = msg
+	statusLbl.Text = msg
+end)
+
+resetCfgBtn.MouseButton1Click:Connect(function()
+	cfgInput.Text = DEFAULT_CONFIG_TEXT
+	local ok, msg = applyFixLagConfigCode(cfgInput.Text)
+	cfgStatus.TextColor3 = ok and Color3.fromRGB(130,255,175) or Color3.fromRGB(255,125,125)
+	cfgStatus.Text = "Đã khôi phục mặc định"
+	statusLbl.Text = msg
+end)
+
+applyFixLagConfigCode(DEFAULT_CONFIG_TEXT)
+
+local miniCircle = Instance.new("TextButton", screenGui)
+miniCircle.Size, miniCircle.Position, miniCircle.BackgroundColor3, miniCircle.Text, miniCircle.TextSize, miniCircle.Visible =
+	UDim2.fromOffset(54,54), UDim2.new(0.5,-27,0.75,-27), Color3.fromRGB(22,16,40), "H", 22, false
+miniCircle.TextColor3, miniCircle.Font, miniCircle.ZIndex = Color3.new(1,1,1), Enum.Font.GothamBold, 20
+Instance.new("UICorner", miniCircle).CornerRadius = UDim.new(1, 0)
+
+local minBtn = Instance.new("TextButton", header)
+minBtn.Size, minBtn.Position, minBtn.BackgroundTransparency, minBtn.Text =
+	UDim2.fromOffset(30,24), UDim2.new(1,-38,0.5,-12), 1, "—"
+minBtn.TextColor3, minBtn.Font, minBtn.ZIndex = Color3.new(1,1,1), Enum.Font.GothamBold, 5
+
+local function toggleMenu() mainFrame.Visible, miniCircle.Visible = not mainFrame.Visible, mainFrame.Visible end
+minBtn.MouseButton1Click:Connect(toggleMenu); miniCircle.MouseButton1Click:Connect(toggleMenu)
+
+trackConn(UserInputService.InputChanged:Connect(function(inp)
+	if activeSliderDrag and (inp.UserInputType == Enum.UserInputType.MouseMovement or inp.UserInputType == Enum.UserInputType.Touch) then
+		activeSliderDrag(inp.Position.X)
+	end
+end))
+trackConn(UserInputService.InputEnded:Connect(function(inp)
+	if inp.UserInputType == Enum.UserInputType.MouseButton1 or inp.UserInputType == Enum.UserInputType.Touch then activeSliderDrag = nil end
+end))
+trackConn(UserInputService.InputBegan:Connect(function(i, gp)
+	if not gp and i.KeyCode == Enum.KeyCode.RightShift then toggleMenu() end
+end))
+
+trackConn(workspace.DescendantAdded:Connect(enqueue))
+if workspace.CurrentCamera then trackConn(workspace.CurrentCamera.DescendantAdded:Connect(enqueue)) end
+
+trackConn(RunService.RenderStepped:Connect(function(dt)
+	if state.speedBoost or state.highJump then applyMovementStats(dt) end
+end))
+
+trackConn(RunService.Heartbeat:Connect(function()
+	rgbGrad.Rotation = (rgbGrad.Rotation + 1.2) % 360
+	if state.walkOnWater and player.Character then
+		local root = player.Character:FindFirstChild("HumanoidRootPart")
+		if root then waterPart.Position = Vector3.new(root.Position.X, CONFIG.WaterOffsetY, root.Position.Z) end
+	end
+	local now = os.clock()
+	for obj, e in pairs(activeLocks) do
+		if (not obj.Parent) or now > e.expiresAt then releaseLock(obj) end
+	end
+	if not state.applied then return end
+	local n = 0
+	while #queue > 0 and n < CONFIG.QueueBudget do
+		local obj = table.remove(queue, 1)
+		queuedSet[obj] = nil
+		if obj and obj.Parent then paintObject(obj); attachLock(obj) end
+		n += 1
+	end
+end))
+
+screenGui.Destroying:Once(function()
+	state.applied = false; state.speedBoost = false; state.highJump = false; state.autoV3 = false; state.autoV4 = false
+	applyMovementStats()
+	if state.fixLag then applyLuaFixLag(false) end
+	resetColors()
+	for _, c in ipairs(connections) do c:Disconnect() end
+	waterPart:Destroy()
+end)
