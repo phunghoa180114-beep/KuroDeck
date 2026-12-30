@@ -417,7 +417,6 @@ local function sweepSeedTargets()
 			end
 		end
 	end
-	-- Quét thêm các folder VFX trong workspace nếu có cấu hình tùy chỉnh
 	for folderName in pairs(customVfxFolders) do
 		local found = workspace:FindFirstChild(folderName, true)
 		if found then
@@ -525,7 +524,6 @@ local function applyFixLagConfigCode(rawText: string): (boolean, string)
 			end
 		end
 	else
-		-- Hỗ trợ dán dạng dòng key=value hoặc tên folder VFX
 		for line in string.gmatch(trimmed, "[^\r\n,]+") do
 			local clean = string.match(line, "^%s*(.-)%s*$") or ""
 			local k, v = string.match(clean, "^([%w_]+)%s*[:=]%s*(.+)$")
@@ -965,3 +963,624 @@ screenGui.Destroying:Once(function()
 	for _, c in ipairs(connections) do c:Disconnect() end
 	waterPart:Destroy()
 end)
+
+-- ==================== TÁCH TAB RIÊNG: COMBAT / ESP / MISC / DI CHUYỂN ====================
+do
+	local RunServiceAddon = game:GetService("RunService")
+	local ReplicatedStorageAddon = game:GetService("ReplicatedStorage")
+	local UserInputServiceAddon = game:GetService("UserInputService")
+	local PlayersAddon = game:GetService("Players")
+
+	local addonConns: { RBXScriptConnection } = {}
+	local function bindAddon(sig, fn)
+		table.insert(addonConns, sig:Connect(fn))
+	end
+
+	local Config = {
+		NormalInterval = 0.4,
+		FastInterval = 0.12,
+		NearRadius = 12,
+		FarRadius = 55,
+		SilentRange = 300,
+		FovRadius = 150,
+		AimbotFov = 180,
+		AimSmooth = 0.22,
+		V3Key = Enum.KeyCode.T,
+		V4Key = Enum.KeyCode.Y,
+		AbilityInterval = 2,
+		AbilityRange = 100,
+		RunSpeed = 60,
+		JumpVelocity = 100,
+		WaterHeight = 112,
+		AttackRemote = "RE/RegisterAttack",
+		HitRemote = "RE/RegisterHit",
+	}
+
+	local State = {
+		TargetMode = "Player", -- "Player" | "Mob"
+		Silent = false,
+		Aimbot = false,
+		Fast = false,
+		Far = false,
+		Attack = false,
+		V3 = false,
+		V4 = false,
+		LagLight = false,
+		LagHeavy = false,
+		Speed = false,
+		Jump = false,
+		Water = false,
+		ESP = false,
+	}
+
+	-- Mở rộng header để chứa thêm tab Combat & ESP (không đổi 4 tab cũ)
+	minBtn.Position = UDim2.new(1, -30, 0.5, -12)
+	title.Size = UDim2.new(0, 155, 1, 0)
+	tabDefs[1].X, tabDefs[1].W = 166, 70
+	tabDefs[2].X, tabDefs[2].W = 240, 52
+	tabDefs[3].X, tabDefs[3].W = 296, 74
+	tabDefs[4].X, tabDefs[4].W = 374, 54
+
+	for _, t in ipairs(tabDefs) do
+		local b = tabBtns[t.Key]
+		if b then
+			b.Position = UDim2.new(0, t.X, 0.5, -13)
+			b.Size = UDim2.fromOffset(t.W, 26)
+		end
+	end
+
+	local extraTabs = {
+		{ Key = "Combat", Text = "Combat",     X = 432, W = 74 },
+		{ Key = "ESP",    Text = "ESP",        X = 510, W = 54 },
+		{ Key = "MoveEx", Text = "Di chuyển", X = 568, W = 78 },
+	}
+
+	local prevSwitch = switchTab
+	switchTab = function(key: string)
+		prevSwitch(key)
+		for _, t in ipairs(extraTabs) do
+			local p = pages[t.Key]
+			local b = tabBtns[t.Key]
+			if p then p.Visible = (key == t.Key) end
+			if b then b.BackgroundTransparency = (key == t.Key) and 0.12 or 0.52 end
+		end
+	end
+
+	for _, t in ipairs(extraTabs) do
+		local b = Instance.new("TextButton", header)
+		b.Size, b.Position, b.BackgroundColor3 = UDim2.fromOffset(t.W, 26), UDim2.new(0, t.X, 0.5, -13), Color3.fromRGB(122, 74, 245)
+		b.Text, b.TextColor3, b.Font, b.TextSize, b.ZIndex = t.Text, Color3.new(1, 1, 1), Enum.Font.GothamBold, 10, 5
+		Instance.new("UICorner", b).CornerRadius = UDim.new(0, 8)
+		tabBtns[t.Key] = b
+
+		local p = Instance.new("ScrollingFrame", mainFrame)
+		p.Size, p.Position, p.BackgroundTransparency, p.Visible, p.ZIndex = UDim2.new(1, 0, 1, -56), UDim2.fromOffset(0, 56), 1, false, 3
+		p.ScrollBarThickness, p.CanvasSize = 4, UDim2.fromOffset(0, 420)
+		pages[t.Key] = p
+		b.MouseButton1Click:Connect(function() switchTab(t.Key) end)
+	end
+
+	local function makeAddonBtn(parent, text, x, y, w)
+		local btn = Instance.new("TextButton", parent)
+		btn.Size, btn.Position, btn.BackgroundColor3 = UDim2.fromOffset(w, 34), UDim2.fromOffset(x, y), Color3.fromRGB(26, 20, 46)
+		btn.Text, btn.TextColor3, btn.Font, btn.TextSize, btn.ZIndex = text, Color3.new(1, 1, 1), Enum.Font.GothamBold, 11.5, 5
+		Instance.new("UICorner", btn).CornerRadius = UDim.new(0, 9)
+		return btn
+	end
+
+	local function makeAddonToggle(parent, key, label, y, onChange)
+		local btn = makeAddonBtn(parent, "", 18, y, 320)
+		local function refresh()
+			btn.Text = label .. (State[key] and ": BẬT" or ": TẮT")
+			btn.BackgroundColor3 = State[key] and Color3.fromRGB(38, 175, 98) or Color3.fromRGB(26, 20, 46)
+		end
+		refresh()
+		btn.MouseButton1Click:Connect(function()
+			State[key] = not State[key]
+			refresh()
+			if onChange then onChange(State[key]) end
+		end)
+		return btn, refresh
+	end
+
+	local function makeAddonStepper(parent, key, label, x, y, w, step, low, high)
+		local minus = makeAddonBtn(parent, "-", x, y, 34)
+		local valBtn = makeAddonBtn(parent, "", x + 40, y, w - 80)
+		local plus = makeAddonBtn(parent, "+", x + w - 34, y, 34)
+		local function sync()
+			Config[key] = math.clamp(Config[key], low, high)
+			valBtn.Text = label .. ": " .. string.format("%g", Config[key])
+		end
+		sync()
+		minus.MouseButton1Click:Connect(function() Config[key] -= step; sync() end)
+		plus.MouseButton1Click:Connect(function() Config[key] += step; sync() end)
+	end
+
+	-- ==================== TAB COMBAT ====================
+	local combatStatus = Instance.new("TextLabel", pages.Combat)
+	combatStatus.Size, combatStatus.Position, combatStatus.BackgroundTransparency, combatStatus.TextXAlignment =
+		UDim2.new(1, -36, 0, 24), UDim2.fromOffset(18, 6), 1, Enum.TextXAlignment.Left
+	combatStatus.TextColor3, combatStatus.Font, combatStatus.TextSize, combatStatus.ZIndex =
+		Color3.fromRGB(190, 255, 215), Enum.Font.GothamBold, 11.5, 5
+	combatStatus.Text = "Combat sẵn sàng (Mục tiêu: Người)"
+
+	local modeBtn = makeAddonBtn(pages.Combat, "Mục tiêu Silent/Aimbot: NGƯỜI", 18, 34, 320)
+	modeBtn.BackgroundColor3 = Color3.fromRGB(122, 74, 245)
+	modeBtn.MouseButton1Click:Connect(function()
+		State.TargetMode = (State.TargetMode == "Player") and "Mob" or "Player"
+		modeBtn.Text = "Mục tiêu Silent/Aimbot: " .. (State.TargetMode == "Player" and "NGƯỜI" or "QUÁI")
+		combatStatus.Text = "Đã đổi mục tiêu sang " .. (State.TargetMode == "Player" and "Người chơi" or "Quái")
+	end)
+
+	makeAddonToggle(pages.Combat, "Silent", "Silent Aim", 74)
+	makeAddonToggle(pages.Combat, "Aimbot", "Aimbot (Camera)", 114)
+	makeAddonToggle(pages.Combat, "Fast", "Đánh nhanh", 154)
+	makeAddonToggle(pages.Combat, "Far", "Đánh xa", 194)
+	makeAddonToggle(pages.Combat, "Attack", "Tự đánh", 234)
+
+	makeAddonStepper(pages.Combat, "SilentRange", "Tầm Silent", 350, 34, 340, 25, 50, 1000)
+	makeAddonStepper(pages.Combat, "FovRadius", "FOV Silent", 350, 74, 340, 25, 50, 600)
+	makeAddonStepper(pages.Combat, "FarRadius", "Tầm đánh xa", 350, 114, 340, 5, 15, 95)
+	makeAddonStepper(pages.Combat, "AimbotFov", "FOV Aimbot", 350, 154, 340, 20, 50, 500)
+	local hookStatusBtn = makeAddonBtn(pages.Combat, "Hook: đang kiểm tra...", 350, 194, 340)
+
+	local recording, records, seen = false, {}, {}
+	local logBtn = makeAddonBtn(pages.Combat, "Ghi log skill (15s)", 350, 234, 340)
+
+	-- Lấy mục tiêu theo chế độ Người / Quái (dùng chung cho Silent Aim & Aimbot)
+	local function getCombatTargets(origin: Vector3, maxDist: number)
+		local out = {}
+		if State.TargetMode == "Player" then
+			for _, plr in ipairs(PlayersAddon:GetPlayers()) do
+				if plr ~= player and plr.Character then
+					local hum = plr.Character:FindFirstChildOfClass("Humanoid")
+					local root = plr.Character:FindFirstChild("HumanoidRootPart") :: BasePart?
+					if hum and root and hum.Health > 0 then
+						local dist = (root.Position - origin).Magnitude
+						if dist <= maxDist then
+							table.insert(out, { model = plr.Character, root = root, distance = dist })
+						end
+					end
+				end
+			end
+		else
+			local enemies = workspace:FindFirstChild("Enemies")
+			if enemies then
+				for _, mob in ipairs(enemies:GetChildren()) do
+					if PlayersAddon:GetPlayerFromCharacter(mob) == nil then
+						local hum = mob:FindFirstChildOfClass("Humanoid")
+						local root = mob:FindFirstChild("HumanoidRootPart") :: BasePart?
+						if hum and root and hum.Health > 0 then
+							local dist = (root.Position - origin).Magnitude
+							if dist <= maxDist then
+								table.insert(out, { model = mob, root = root, distance = dist })
+							end
+						end
+					end
+				end
+			end
+		end
+		table.sort(out, function(a, b) return a.distance < b.distance end)
+		return out
+	end
+
+	local mouse = player:GetMouse()
+	local silentPart: BasePart? = nil
+	local silentHit: CFrame? = nil
+
+	local aimGui = Instance.new("ScreenGui")
+	aimGui.Name = "kurodeckCombatOverlay"
+	aimGui.ResetOnSpawn = false
+	aimGui.IgnoreGuiInset = true
+	aimGui.DisplayOrder = 1000
+	aimGui.Parent = playerGui
+
+	local fovCircle = Instance.new("Frame", aimGui)
+	fovCircle.AnchorPoint, fovCircle.BackgroundTransparency, fovCircle.Visible = Vector2.new(0.5, 0.5), 1, false
+	Instance.new("UICorner", fovCircle).CornerRadius = UDim.new(1, 0)
+	local fovStroke = Instance.new("UIStroke", fovCircle)
+	fovStroke.Color, fovStroke.Thickness = Color3.fromRGB(255, 55, 75), 1.5
+
+	local tracerLine = Instance.new("Frame", aimGui)
+	tracerLine.AnchorPoint, tracerLine.BackgroundColor3, tracerLine.BorderSizePixel, tracerLine.Visible =
+		Vector2.new(0.5, 0.5), Color3.fromRGB(255, 55, 75), 0, false
+
+	local function getFovCenter(cam: Camera)
+		if UserInputServiceAddon.MouseEnabled then
+			local loc = UserInputServiceAddon:GetMouseLocation()
+			return loc.X, loc.Y
+		end
+		return cam.ViewportSize.X / 2, cam.ViewportSize.Y / 2
+	end
+
+	local function updateSilentAndAimbot(root: BasePart, dt: number)
+		silentPart, silentHit = nil, nil
+		tracerLine.Visible = false
+		local cam = workspace.CurrentCamera
+		if not cam then fovCircle.Visible = false; return end
+
+		local cx, cy = getFovCenter(cam)
+		local activeFov = State.Silent and Config.FovRadius or Config.AimbotFov
+		fovCircle.Visible = (State.Silent or State.Aimbot)
+		if fovCircle.Visible then
+			fovCircle.Position = UDim2.fromOffset(cx, cy)
+			fovCircle.Size = UDim2.fromOffset(activeFov * 2, activeFov * 2)
+		end
+
+		local candidates = getCombatTargets(root.Position, Config.SilentRange)
+		local bestSilentDist = Config.FovRadius
+		local bestScreenX, bestScreenY = nil, nil
+
+		local bestAimDist = Config.AimbotFov
+		local bestAimRoot: BasePart? = nil
+
+		for _, entry in ipairs(candidates) do
+			local pt, onScreen = cam:WorldToViewportPoint(entry.root.Position)
+			if onScreen and pt.Z > 0 then
+				local dx, dy = pt.X - cx, pt.Y - cy
+				local d = math.sqrt(dx * dx + dy * dy)
+				if State.Silent and d <= bestSilentDist then
+					bestSilentDist = d
+					bestScreenX, bestScreenY = pt.X, pt.Y
+					silentPart = entry.root
+					silentHit = entry.root.CFrame
+				end
+				if State.Aimbot and d <= bestAimDist then
+					bestAimDist = d
+					bestAimRoot = entry.root
+				end
+			end
+		end
+
+		if State.Silent and silentPart and bestScreenX and bestScreenY then
+			local dx, dy = bestScreenX - cx, bestScreenY - cy
+			tracerLine.Position = UDim2.fromOffset((cx + bestScreenX) / 2, (cy + bestScreenY) / 2)
+			tracerLine.Size = UDim2.fromOffset(math.sqrt(dx * dx + dy * dy), 2)
+			tracerLine.Rotation = math.deg(math.atan2(dy, dx))
+			tracerLine.Visible = true
+		end
+
+		if State.Aimbot and bestAimRoot then
+			local desired = CFrame.lookAt(cam.CFrame.Position, bestAimRoot.Position)
+			cam.CFrame = cam.CFrame:Lerp(desired, math.clamp(Config.AimSmooth * (dt * 60), 0.05, 1))
+		end
+	end
+
+	local function describeArg(value, depth)
+		local kind = typeof(value)
+		if kind == "table" and depth < 2 then
+			local items = {}
+			for k, v in pairs(value) do
+				table.insert(items, tostring(k) .. "=" .. describeArg(v, depth + 1))
+				if #items >= 8 then break end
+			end
+			return "{" .. table.concat(items, ", ") .. "}"
+		end
+		if kind == "Instance" then return "Instance(" .. value.Name .. ")" end
+		return kind .. "(" .. tostring(value) .. ")"
+	end
+
+	local function recordRemote(remote, method, ...)
+		local path, cur = remote.Name, remote.Parent
+		while cur and cur ~= game do path = cur.Name .. "." .. path; cur = cur.Parent end
+		local args = table.pack(...)
+		local desc = {}
+		for i = 1, args.n do desc[i] = describeArg(args[i], 0) end
+		local id = path .. "|" .. tostring(desc[1])
+		if not seen[id] and #records < 60 then
+			seen[id] = true
+			table.insert(records, path .. ":" .. method .. "(" .. table.concat(desc, ", ") .. ")")
+		end
+	end
+
+	logBtn.MouseButton1Click:Connect(function()
+		if recording then return end
+		table.clear(records); table.clear(seen); recording = true
+		logBtn.Text = "Đang ghi..."
+		task.delay(15, function()
+			recording = false
+			local txt = table.concat(records, "\n")
+			print("[kurodeck combat log]\n" .. txt)
+			local copied = setclipboard ~= nil and pcall(setclipboard, txt)
+			logBtn.Text = #records .. " dòng (" .. (copied and "copied" or "F9") .. ")"
+		end)
+	end)
+
+	local function isCharacterRemote(remote)
+		local char = player.Character
+		local cur = remote.Parent
+		while cur do
+			if cur == char then return true end
+			cur = cur.Parent
+		end
+		return false
+	end
+
+	local hookLogged = {}
+	local hookOk, hookErr = pcall(function()
+		if hookmetamethod and checkcaller then
+			local wrap = newcclosure or function(f) return f end
+			local oldIndex
+			oldIndex = hookmetamethod(game, "__index", wrap(function(self, key)
+				if silentPart and self == mouse and not checkcaller() then
+					if key == "Hit" then return silentHit
+					elseif key == "Target" then return silentPart end
+				end
+				return oldIndex(self, key)
+			end))
+			hookStatusBtn.Text = "Hook chuột: có"
+			if getnamecallmethod then
+				local oldNamecall
+				oldNamecall = hookmetamethod(game, "__namecall", wrap(function(self, ...)
+					local method = getnamecallmethod()
+					if recording and (method == "FireServer" or method == "InvokeServer") and not checkcaller() then
+						pcall(recordRemote, self, method, ...)
+					end
+					if not silentPart or not silentHit or checkcaller() or (method ~= "FireServer" and method ~= "InvokeServer") then
+						return oldNamecall(self, ...)
+					end
+					local args = table.pack(...)
+					local rewrite = isCharacterRemote(self)
+					local hasPos = false
+					for i = 1, args.n do
+						local kind = typeof(args[i])
+						if kind == "Vector3" then
+							hasPos = true
+							if rewrite then args[i] = silentHit.Position end
+						elseif kind == "CFrame" then
+							hasPos = true
+							if rewrite then args[i] = silentHit end
+						end
+					end
+					if hasPos then
+						local id = tostring(self.Parent) .. "." .. self.Name
+						if not hookLogged[id] then
+							hookLogged[id] = true
+							print("[kurodeck] remote tọa độ:", id, method, rewrite and "ĐÃ SỬA" or "bỏ qua")
+						end
+					end
+					return oldNamecall(self, table.unpack(args, 1, args.n))
+				end))
+				hookStatusBtn.Text = "Hook chuột + remote: có"
+			end
+		else
+			hookStatusBtn.Text = "Executor không hỗ trợ hook"
+		end
+	end)
+	if not hookOk then
+		hookStatusBtn.Text = "Hook lỗi"
+		warn("[kurodeck] hook lỗi:", hookErr)
+	end
+
+	-- ==================== TAB ESP (MÁU, TEAM, TÊN, BOUNTY, PVP, KHOẢNG CÁCH) ====================
+	local espFolder = Instance.new("Folder", playerGui)
+	espFolder.Name = "kurodeckEspGuis"
+	local espMap: { [Player]: { gui: BillboardGui, label: TextLabel } } = {}
+
+	local function getBountyText(plr: Player): string
+		local ls = plr:FindFirstChild("leaderstats")
+		if not ls then return "Bounty: -" end
+		for _, name in ipairs({ "Bounty/Honor", "Bounty", "Honor", "Kills" }) do
+			local v = ls:FindFirstChild(name)
+			if v and v:IsA("ValueBase") then
+				return name .. ": " .. tostring(v.Value)
+			end
+		end
+		return "Bounty: -"
+	end
+
+	local function getPvpText(plr: Player): string
+		local char = plr.Character
+		local attr = plr:GetAttribute("PvP") or plr:GetAttribute("PVP") or (char and char:GetAttribute("PvP"))
+		if type(attr) == "boolean" then
+			return "PvP: " .. (attr and "BẬT" or "TẮT")
+		end
+		local flag = plr:FindFirstChild("PvP") or plr:FindFirstChild("PVP")
+		if flag and flag:IsA("BoolValue") then
+			return "PvP: " .. (flag.Value and "BẬT" or "TẮT")
+		end
+		return "PvP: ?"
+	end
+
+	local function clearEsp(plr: Player)
+		local entry = espMap[plr]
+		if entry then
+			if entry.gui then entry.gui:Destroy() end
+			espMap[plr] = nil
+		end
+	end
+
+	local function ensureEsp(plr: Player)
+		if plr == player or not State.ESP then clearEsp(plr); return end
+		local char = plr.Character
+		local head = char and (char:FindFirstChild("Head") or char:FindFirstChild("HumanoidRootPart")) :: BasePart?
+		if not head then return end
+
+		local entry = espMap[plr]
+		if not entry then
+			local gui = Instance.new("BillboardGui", espFolder)
+			gui.Name = "ESP_" .. plr.Name
+			gui.Adornee = head
+			gui.Size = UDim2.fromOffset(210, 82)
+			gui.StudsOffset = Vector3.new(0, 3.2, 0)
+			gui.AlwaysOnTop = true
+
+			local lbl = Instance.new("TextLabel", gui)
+			lbl.Size = UDim2.fromScale(1, 1)
+			lbl.BackgroundColor3 = Color3.fromRGB(12, 10, 22)
+			lbl.BackgroundTransparency = 0.35
+			lbl.TextColor3 = Color3.new(1, 1, 1)
+			lbl.Font = Enum.Font.GothamBold
+			lbl.TextSize = 10.5
+			lbl.TextWrapped = true
+			lbl.RichText = false
+			Instance.new("UICorner", lbl).CornerRadius = UDim.new(0, 6)
+			local st = Instance.new("UIStroke", lbl)
+			st.Color = Color3.fromRGB(122, 74, 245)
+			st.Thickness = 1.2
+
+			entry = { gui = gui, label = lbl }
+			espMap[plr] = entry
+		else
+			entry.gui.Adornee = head
+		end
+
+		local hum = char:FindFirstChildOfClass("Humanoid")
+		local root = char:FindFirstChild("HumanoidRootPart") :: BasePart?
+		local myRoot = player.Character and player.Character:FindFirstChild("HumanoidRootPart") :: BasePart?
+		local hpText = hum and string.format("%d/%d", math.floor(hum.Health), math.floor(hum.MaxHealth)) or "0/0"
+		local distText = (root and myRoot) and string.format("%d studs", math.floor((root.Position - myRoot.Position).Magnitude)) or "-"
+		local teamText = plr.Team and plr.Team.Name or "Không team"
+
+		entry.label.Text = string.format(
+			"%s\nHP: %s | Team: %s\n%s | %s\nKhoảng cách: %s",
+			plr.DisplayName,
+			hpText,
+			teamText,
+			getBountyText(plr),
+			getPvpText(plr),
+			distText
+		)
+	end
+
+	makeAddonToggle(pages.ESP, "ESP", "ESP Người chơi", 16, function(enabled)
+		if not enabled then
+			for plr in pairs(espMap) do clearEsp(plr) end
+		end
+	end)
+
+	local espInfo = Instance.new("TextLabel", pages.ESP)
+	espInfo.Size, espInfo.Position, espInfo.BackgroundTransparency, espInfo.TextXAlignment =
+		UDim2.new(1, -36, 0, 56), UDim2.fromOffset(18, 62), 1, Enum.TextXAlignment.Left
+	espInfo.TextColor3, espInfo.Font, espInfo.TextSize, espInfo.TextWrapped, espInfo.ZIndex =
+		Color3.fromRGB(210, 215, 240), Enum.Font.Gotham, 12, true, 5
+	espInfo.Text = "Hiển thị: Tên • Máu • Team • Bounty/Honor • PvP (nếu game có attr/flag) • Khoảng cách."
+
+	for _, plr in ipairs(PlayersAddon:GetPlayers()) do
+		if plr ~= player then
+			bindAddon(plr.CharacterAdded, function() task.wait(0.25); if State.ESP then ensureEsp(plr) end end)
+		end
+	end
+	bindAddon(PlayersAddon.PlayerRemoving, clearEsp)
+
+	-- ==================== TAB MISC & DI CHUYỂN (TÁCH TỪ ADDON) ====================
+	makeAddonToggle(pages.Misc, "V3", "Tự bật V3 (phím T)", 338)
+	makeAddonToggle(pages.Misc, "V4", "Tự bật V4 (phím Y)", 378)
+
+	local waterPlane, waterSize = nil, nil
+	local function setAddonWater(enable: boolean)
+		if waterPlane then waterPlane.Size = waterSize; waterPlane = nil end
+		if not enable then return end
+		local map = workspace:FindFirstChild("Map")
+		local plane = map and map:FindFirstChild("WaterBase-Plane")
+		if plane then
+			waterPlane, waterSize = plane, plane.Size
+			plane.Size = Vector3.new(waterSize.X, Config.WaterHeight, waterSize.Z)
+		end
+	end
+
+	makeAddonToggle(pages.MoveEx, "Speed", "Chạy nhanh (Addon)", 16)
+	makeAddonStepper(pages.MoveEx, "RunSpeed", "Tốc độ", 16, 56, 320, 10, 20, 250)
+	makeAddonToggle(pages.MoveEx, "Jump", "Nhảy cao (Addon)", 104)
+	makeAddonStepper(pages.MoveEx, "JumpVelocity", "Lực nhảy", 104, 144, 320, 15, 50, 300)
+	makeAddonToggle(pages.MoveEx, "Water", "Đi trên nước (Plane)", 192, setAddonWater)
+
+	bindAddon(UserInputServiceAddon.JumpRequest, function()
+		local char = player.Character
+		local hum = char and char:FindFirstChildOfClass("Humanoid")
+		local root = char and char:FindFirstChild("HumanoidRootPart") :: BasePart?
+		if not (State.Jump and hum and root) or hum.FloorMaterial == Enum.Material.Air then return end
+		task.delay(0.05, function()
+			if root.Parent then
+				local v = root.AssemblyLinearVelocity
+				root.AssemblyLinearVelocity = Vector3.new(v.X, Config.JumpVelocity, v.Z)
+			end
+		end)
+	end)
+
+	local lastAbility, lastAttack = 0, 0
+	local function pressAddonKey(key: KeyCode)
+		pcall(function()
+			local vim = game:GetService("VirtualInputManager")
+			vim:SendKeyEvent(true, key, false, game)
+			task.delay(0.05, function() vim:SendKeyEvent(false, key, false, game) end)
+		end)
+	end
+
+	local function combatNetHit(origin: Vector3, radius: number)
+		local modules = ReplicatedStorageAddon:FindFirstChild("Modules")
+		local net = modules and modules:FindFirstChild("Net")
+		local attack = net and net:FindFirstChild(Config.AttackRemote)
+		local hit = net and net:FindFirstChild(Config.HitRemote)
+		if not (attack and hit) then return end
+		local targets = getCombatTargets(origin, radius)
+		if #targets == 0 then return end
+		local list = {}
+		for _, t in ipairs(targets) do table.insert(list, { t.model, t.root }) end
+		attack:FireServer(Config.FastInterval)
+		hit:FireServer(targets[1].root, list)
+	end
+
+	local espTick = 0
+	bindAddon(RunServiceAddon.Heartbeat, function(dt)
+		local char = player.Character
+		local hum = char and char:FindFirstChildOfClass("Humanoid")
+		local root = char and char:FindFirstChild("HumanoidRootPart") :: BasePart?
+		if not hum or not root or hum.Health <= 0 then
+			silentPart, silentHit, tracerLine.Visible = nil, nil, false
+			return
+		end
+
+		updateSilentAndAimbot(root, dt)
+
+		if (State.V3 or State.V4) and (os.clock() - lastAbility >= Config.AbilityInterval) then
+			if not UserInputServiceAddon:GetFocusedTextBox() and #getCombatTargets(root.Position, Config.AbilityRange) > 0 then
+				lastAbility = os.clock()
+				if State.V3 then pressAddonKey(Config.V3Key) end
+				if State.V4 then pressAddonKey(Config.V4Key) end
+			end
+		end
+
+		if State.Speed and Config.RunSpeed > hum.WalkSpeed then
+			root.CFrame += hum.MoveDirection * (Config.RunSpeed - hum.WalkSpeed) * dt
+		end
+
+		local interval = State.Fast and Config.FastInterval or Config.NormalInterval
+		if State.Attack and (os.clock() - lastAttack >= interval) then
+			lastAttack = os.clock()
+			local tool = char:FindFirstChildOfClass("Tool")
+			if not tool then
+				local bp = player:FindFirstChild("Backpack")
+				if bp then
+					for _, item in ipairs(bp:GetChildren()) do
+						if item:IsA("Tool") and (item.ToolTip == "Melee" or item.ToolTip == "Sword") then
+							hum:EquipTool(item); tool = item; break
+						end
+					end
+				end
+			end
+			if tool then
+				if State.Fast or State.Far then
+					combatNetHit(root.Position, State.Far and Config.FarRadius or Config.NearRadius)
+				else
+					tool:Activate()
+				end
+			end
+		end
+
+		if State.ESP and (os.clock() - espTick >= 0.15) then
+			espTick = os.clock()
+			for _, plr in ipairs(PlayersAddon:GetPlayers()) do
+				if plr ~= player then ensureEsp(plr) end
+			end
+		end
+	end)
+
+	screenGui.Destroying:Once(function()
+		State.ESP = false; State.Silent = false; State.Aimbot = false; State.Attack = false
+		setAddonWater(false)
+		for _, c in ipairs(addonConns) do c:Disconnect() end
+		espFolder:Destroy()
+		aimGui:Destroy()
+	end)
+end
