@@ -182,7 +182,7 @@ trackConn(player.CharacterAdded:Connect(function()
 	applyMovementStats()
 end))
 
--- ==================== BỘ LỌC VFX CHIÊU (KHÔNG ĐỤNG TƯỜNG/ĐỒ VẬT) ====================
+-- ==================== BỘ LỌC VFX CHIÊU ====================
 local function isCharacterPart(obj: Instance): boolean
 	for _, plr in ipairs(Players:GetPlayers()) do
 		local c = plr.Character
@@ -574,7 +574,7 @@ task.spawn(function()
 	end
 end)
 
--- ==================== UI 4 TAB + SLIDER PC/MOBILE ====================
+-- ==================== UI GỐC KURODECK ====================
 local screenGui = Instance.new("ScreenGui")
 screenGui.Name, screenGui.ResetOnSpawn, screenGui.IgnoreGuiInset, screenGui.DisplayOrder = GUI_NAME, false, true, 999
 screenGui.Parent = playerGui
@@ -582,6 +582,7 @@ screenGui.Parent = playerGui
 local mainFrame = Instance.new("Frame", screenGui)
 mainFrame.Size, mainFrame.Position, mainFrame.BackgroundTransparency, mainFrame.ClipsDescendants, mainFrame.Active =
 	UDim2.fromOffset(720,356), UDim2.new(0.5,-360,0.5,-178), 1, true, true
+mainFrame.Visible = true
 Instance.new("UICorner", mainFrame).CornerRadius = UDim.new(0, 18)
 
 local bgImg = Instance.new("ImageLabel", mainFrame)
@@ -834,7 +835,6 @@ jumpBtn = makeToggle(pages.Movement, 120, "High Jump (Nhảy cao)", function(v) 
 waterBtn = makeToggle(pages.Movement, 226, "Walk on Water (Đi trên nước)", function(v) state.walkOnWater = v; waterPart.CanCollide = v end)
 layoutMovementTab()
 
--- Tab 4: Misc + FixLag Config
 makeToggle(pages.Misc, 14, "Auto Race V3 (Tự động bật tộc V3)", function(v) state.autoV3 = v end)
 makeToggle(pages.Misc, 68, "Auto Race V4 (Tự động bật tộc V4)", function(v) state.autoV4 = v end)
 makeToggle(pages.Misc, 122, "Fix Lag (Nhân vật xám + Giữ màu VFX)", function(v)
@@ -964,7 +964,7 @@ screenGui.Destroying:Once(function()
 	waterPart:Destroy()
 end)
 
--- ==================== TÁCH TAB RIÊNG: COMBAT / ESP / MISC / DI CHUYỂN ====================
+-- ==================== TÁCH TAB RIÊNG: COMBAT / ESP / DI CHUYỂN + SILENT AIM 360 ====================
 do
 	local RunServiceAddon = game:GetService("RunService")
 	local ReplicatedStorageAddon = game:GetService("ReplicatedStorage")
@@ -999,21 +999,19 @@ do
 	local State = {
 		TargetMode = "Player", -- "Player" | "Mob"
 		Silent = false,
+		Silent360 = false,
 		Aimbot = false,
 		Fast = false,
 		Far = false,
 		Attack = false,
 		V3 = false,
 		V4 = false,
-		LagLight = false,
-		LagHeavy = false,
 		Speed = false,
 		Jump = false,
 		Water = false,
 		ESP = false,
 	}
 
-	-- Mở rộng header để chứa thêm tab Combat & ESP (không đổi 4 tab cũ)
 	minBtn.Position = UDim2.new(1, -30, 0.5, -12)
 	title.Size = UDim2.new(0, 155, 1, 0)
 	tabDefs[1].X, tabDefs[1].W = 166, 70
@@ -1030,8 +1028,8 @@ do
 	end
 
 	local extraTabs = {
-		{ Key = "Combat", Text = "Combat",     X = 432, W = 74 },
-		{ Key = "ESP",    Text = "ESP",        X = 510, W = 54 },
+		{ Key = "Combat", Text = "Combat",    X = 432, W = 74 },
+		{ Key = "ESP",    Text = "ESP",       X = 510, W = 54 },
 		{ Key = "MoveEx", Text = "Di chuyển", X = 568, W = 78 },
 	}
 
@@ -1068,6 +1066,7 @@ do
 		return btn
 	end
 
+	local refreshers = {}
 	local function makeAddonToggle(parent, key, label, y, onChange)
 		local btn = makeAddonBtn(parent, "", 18, y, 320)
 		local function refresh()
@@ -1075,6 +1074,7 @@ do
 			btn.BackgroundColor3 = State[key] and Color3.fromRGB(38, 175, 98) or Color3.fromRGB(26, 20, 46)
 		end
 		refresh()
+		refreshers[key] = refresh
 		btn.MouseButton1Click:Connect(function()
 			State[key] = not State[key]
 			refresh()
@@ -1104,19 +1104,35 @@ do
 		Color3.fromRGB(190, 255, 215), Enum.Font.GothamBold, 11.5, 5
 	combatStatus.Text = "Combat sẵn sàng (Mục tiêu: Người)"
 
+	local lockedTarget: Model? = nil
+
 	local modeBtn = makeAddonBtn(pages.Combat, "Mục tiêu Silent/Aimbot: NGƯỜI", 18, 34, 320)
 	modeBtn.BackgroundColor3 = Color3.fromRGB(122, 74, 245)
 	modeBtn.MouseButton1Click:Connect(function()
 		State.TargetMode = (State.TargetMode == "Player") and "Mob" or "Player"
+		lockedTarget = nil
 		modeBtn.Text = "Mục tiêu Silent/Aimbot: " .. (State.TargetMode == "Player" and "NGƯỜI" or "QUÁI")
 		combatStatus.Text = "Đã đổi mục tiêu sang " .. (State.TargetMode == "Player" and "Người chơi" or "Quái")
 	end)
 
-	makeAddonToggle(pages.Combat, "Silent", "Silent Aim", 74)
-	makeAddonToggle(pages.Combat, "Aimbot", "Aimbot (Camera)", 114)
-	makeAddonToggle(pages.Combat, "Fast", "Đánh nhanh", 154)
-	makeAddonToggle(pages.Combat, "Far", "Đánh xa", 194)
-	makeAddonToggle(pages.Combat, "Attack", "Tự đánh", 234)
+	local function onSilentMutual(changed, other)
+		if State[changed] and State[other] then
+			State[other] = false
+			if refreshers[other] then refreshers[other]() end
+		end
+		lockedTarget = nil
+	end
+
+	makeAddonToggle(pages.Combat, "Silent", "Silent Aim (FOV)", 74, function()
+		onSilentMutual("Silent", "Silent360")
+	end)
+	makeAddonToggle(pages.Combat, "Silent360", "Silent Aim 360°", 114, function()
+		onSilentMutual("Silent360", "Silent")
+	end)
+	makeAddonToggle(pages.Combat, "Aimbot", "Aimbot (Camera)", 154)
+	makeAddonToggle(pages.Combat, "Fast", "Đánh nhanh", 194)
+	makeAddonToggle(pages.Combat, "Far", "Đánh xa", 234)
+	makeAddonToggle(pages.Combat, "Attack", "Tự đánh", 274)
 
 	makeAddonStepper(pages.Combat, "SilentRange", "Tầm Silent", 350, 34, 340, 25, 50, 1000)
 	makeAddonStepper(pages.Combat, "FovRadius", "FOV Silent", 350, 74, 340, 25, 50, 600)
@@ -1127,7 +1143,23 @@ do
 	local recording, records, seen = false, {}, {}
 	local logBtn = makeAddonBtn(pages.Combat, "Ghi log skill (15s)", 350, 234, 340)
 
-	-- Lấy mục tiêu theo chế độ Người / Quái (dùng chung cho Silent Aim & Aimbot)
+	local function isTargetValid(model: Model?): (boolean, BasePart?)
+		if not model or not model.Parent then return false, nil end
+		local hum = model:FindFirstChildOfClass("Humanoid")
+		local root = model:FindFirstChild("HumanoidRootPart") :: BasePart?
+		if not hum or not root or hum.Health <= 0 then return false, nil end
+		if State.TargetMode == "Player" then
+			local plr = PlayersAddon:GetPlayerFromCharacter(model)
+			if not plr or plr == player then return false, nil end
+		else
+			local enemies = workspace:FindFirstChild("Enemies")
+			if not enemies or model.Parent ~= enemies or PlayersAddon:GetPlayerFromCharacter(model) ~= nil then
+				return false, nil
+			end
+		end
+		return true, root
+	end
+
 	local function getCombatTargets(origin: Vector3, maxDist: number)
 		local out = {}
 		if State.TargetMode == "Player" then
@@ -1193,56 +1225,103 @@ do
 		return cam.ViewportSize.X / 2, cam.ViewportSize.Y / 2
 	end
 
+	local function screenDirection(x: number, y: number)
+		local len = math.sqrt(x * x + y * y)
+		if len < 0.001 then return 0, 1 end
+		return x / len, -y / len
+	end
+
+	local function drawTracer(fromX: number, fromY: number, toX: number, toY: number)
+		local dx, dy = toX - fromX, toY - fromY
+		tracerLine.Position = UDim2.fromOffset((fromX + toX) / 2, (fromY + toY) / 2)
+		tracerLine.Size = UDim2.fromOffset(math.sqrt(dx * dx + dy * dy), 2)
+		tracerLine.Rotation = math.deg(math.atan2(dy, dx))
+		tracerLine.Visible = true
+	end
+
 	local function updateSilentAndAimbot(root: BasePart, dt: number)
 		silentPart, silentHit = nil, nil
 		tracerLine.Visible = false
+		fovCircle.Visible = false
 		local cam = workspace.CurrentCamera
-		if not cam then fovCircle.Visible = false; return end
+		if not cam then return end
 
 		local cx, cy = getFovCenter(cam)
-		local activeFov = State.Silent and Config.FovRadius or Config.AimbotFov
-		fovCircle.Visible = (State.Silent or State.Aimbot)
-		if fovCircle.Visible then
-			fovCircle.Position = UDim2.fromOffset(cx, cy)
-			fovCircle.Size = UDim2.fromOffset(activeFov * 2, activeFov * 2)
-		end
-
 		local candidates = getCombatTargets(root.Position, Config.SilentRange)
-		local bestSilentDist = Config.FovRadius
-		local bestScreenX, bestScreenY = nil, nil
 
-		local bestAimDist = Config.AimbotFov
-		local bestAimRoot: BasePart? = nil
+		-- Silent Aim 360° (từ color_hub_addon (1).lua, hỗ trợ cả Người / Quái)
+		if State.Silent360 then
+			local targetRoot: BasePart? = nil
+			local ok, validRoot = isTargetValid(lockedTarget)
+			if ok and validRoot and (validRoot.Position - root.Position).Magnitude <= Config.SilentRange then
+				targetRoot = validRoot
+			else
+				local nearest = candidates[1]
+				lockedTarget = nearest and nearest.model or nil
+				targetRoot = nearest and nearest.root or nil
+			end
 
-		for _, entry in ipairs(candidates) do
-			local pt, onScreen = cam:WorldToViewportPoint(entry.root.Position)
-			if onScreen and pt.Z > 0 then
-				local dx, dy = pt.X - cx, pt.Y - cy
-				local d = math.sqrt(dx * dx + dy * dy)
-				if State.Silent and d <= bestSilentDist then
-					bestSilentDist = d
-					bestScreenX, bestScreenY = pt.X, pt.Y
-					silentPart = entry.root
-					silentHit = entry.root.CFrame
+			if targetRoot then
+				silentPart = targetRoot
+				silentHit = targetRoot.CFrame
+				local pt, onScreen = cam:WorldToViewportPoint(targetRoot.Position)
+				if onScreen then
+					drawTracer(cx, cy, pt.X, pt.Y)
+				else
+					local rel = cam.CFrame:PointToObjectSpace(targetRoot.Position)
+					local dirX, dirY = screenDirection(rel.X, rel.Y)
+					local reach = math.min(cam.ViewportSize.X, cam.ViewportSize.Y) * 0.4
+					drawTracer(cx, cy, cx + dirX * reach, cy + dirY * reach)
 				end
-				if State.Aimbot and d <= bestAimDist then
-					bestAimDist = d
-					bestAimRoot = entry.root
+			end
+		else
+			lockedTarget = nil
+			if State.Silent or State.Aimbot then
+				local activeFov = State.Silent and Config.FovRadius or Config.AimbotFov
+				fovCircle.Visible = true
+				fovCircle.Position = UDim2.fromOffset(cx, cy)
+				fovCircle.Size = UDim2.fromOffset(activeFov * 2, activeFov * 2)
+			end
+
+			local bestSilentDist = Config.FovRadius
+			local bestScreenX, bestScreenY = nil, nil
+			for _, entry in ipairs(candidates) do
+				local pt, onScreen = cam:WorldToViewportPoint(entry.root.Position)
+				if onScreen and pt.Z > 0 then
+					local dx, dy = pt.X - cx, pt.Y - cy
+					local d = math.sqrt(dx * dx + dy * dy)
+					if State.Silent and d <= bestSilentDist then
+						bestSilentDist = d
+						bestScreenX, bestScreenY = pt.X, pt.Y
+						silentPart = entry.root
+						silentHit = entry.root.CFrame
+					end
 				end
+			end
+
+			if State.Silent and silentPart and bestScreenX and bestScreenY then
+				drawTracer(cx, cy, bestScreenX, bestScreenY)
 			end
 		end
 
-		if State.Silent and silentPart and bestScreenX and bestScreenY then
-			local dx, dy = bestScreenX - cx, bestScreenY - cy
-			tracerLine.Position = UDim2.fromOffset((cx + bestScreenX) / 2, (cy + bestScreenY) / 2)
-			tracerLine.Size = UDim2.fromOffset(math.sqrt(dx * dx + dy * dy), 2)
-			tracerLine.Rotation = math.deg(math.atan2(dy, dx))
-			tracerLine.Visible = true
-		end
-
-		if State.Aimbot and bestAimRoot then
-			local desired = CFrame.lookAt(cam.CFrame.Position, bestAimRoot.Position)
-			cam.CFrame = cam.CFrame:Lerp(desired, math.clamp(Config.AimSmooth * (dt * 60), 0.05, 1))
+		if State.Aimbot then
+			local bestAimDist = Config.AimbotFov
+			local bestAimRoot: BasePart? = nil
+			for _, entry in ipairs(candidates) do
+				local pt, onScreen = cam:WorldToViewportPoint(entry.root.Position)
+				if onScreen and pt.Z > 0 then
+					local dx, dy = pt.X - cx, pt.Y - cy
+					local d = math.sqrt(dx * dx + dy * dy)
+					if d <= bestAimDist then
+						bestAimDist = d
+						bestAimRoot = entry.root
+					end
+				end
+			end
+			if bestAimRoot then
+				local desired = CFrame.lookAt(cam.CFrame.Position, bestAimRoot.Position)
+				cam.CFrame = cam.CFrame:Lerp(desired, math.clamp(Config.AimSmooth * (dt * 60), 0.05, 1))
+			end
 		end
 	end
 
@@ -1352,7 +1431,7 @@ do
 		warn("[kurodeck] hook lỗi:", hookErr)
 	end
 
-	-- ==================== TAB ESP (MÁU, TEAM, TÊN, BOUNTY, PVP, KHOẢNG CÁCH) ====================
+	-- ==================== TAB ESP ====================
 	local espFolder = Instance.new("Folder", playerGui)
 	espFolder.Name = "kurodeckEspGuis"
 	local espMap: { [Player]: { gui: BillboardGui, label: TextLabel } } = {}
@@ -1413,7 +1492,6 @@ do
 			lbl.Font = Enum.Font.GothamBold
 			lbl.TextSize = 10.5
 			lbl.TextWrapped = true
-			lbl.RichText = false
 			Instance.new("UICorner", lbl).CornerRadius = UDim.new(0, 6)
 			local st = Instance.new("UIStroke", lbl)
 			st.Color = Color3.fromRGB(122, 74, 245)
@@ -1463,7 +1541,7 @@ do
 	end
 	bindAddon(PlayersAddon.PlayerRemoving, clearEsp)
 
-	-- ==================== TAB MISC & DI CHUYỂN (TÁCH TỪ ADDON) ====================
+	-- ==================== TAB MISC & DI CHUYỂN ====================
 	makeAddonToggle(pages.Misc, "V3", "Tự bật V3 (phím T)", 338)
 	makeAddonToggle(pages.Misc, "V4", "Tự bật V4 (phím Y)", 378)
 
@@ -1499,7 +1577,8 @@ do
 	end)
 
 	local lastAbility, lastAttack = 0, 0
-	local function pressAddonKey(key: KeyCode)
+	-- ĐÃ SỬA: Enum.KeyCode thay vì KeyCode
+	local function pressAddonKey(key: Enum.KeyCode)
 		pcall(function()
 			local vim = game:GetService("VirtualInputManager")
 			vim:SendKeyEvent(true, key, false, game)
@@ -1527,7 +1606,7 @@ do
 		local hum = char and char:FindFirstChildOfClass("Humanoid")
 		local root = char and char:FindFirstChild("HumanoidRootPart") :: BasePart?
 		if not hum or not root or hum.Health <= 0 then
-			silentPart, silentHit, tracerLine.Visible = nil, nil, false
+			silentPart, silentHit, tracerLine.Visible, fovCircle.Visible = nil, nil, false, false
 			return
 		end
 
@@ -1577,10 +1656,12 @@ do
 	end)
 
 	screenGui.Destroying:Once(function()
-		State.ESP = false; State.Silent = false; State.Aimbot = false; State.Attack = false
+		State.ESP = false; State.Silent = false; State.Silent360 = false; State.Aimbot = false; State.Attack = false
 		setAddonWater(false)
 		for _, c in ipairs(addonConns) do c:Disconnect() end
 		espFolder:Destroy()
 		aimGui:Destroy()
 	end)
+
+	switchTab("Color")
 end
